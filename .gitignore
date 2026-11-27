@@ -1,16 +1,100 @@
-# Rust build output
+# Rust / build output
 /target/
+*.dSYM/
+*.profraw
+coverage/
+lcov.info
 
 # macOS
 .DS_Store
+.AppleDouble
+.LSOverride
 
-# Local runtime data (never commit logs, settings, PID files or chats)
-*.log
-*.pid
-*.jsonl
+# Secrets and credentials — never commit these
 .env
 .env.*
+.netrc
+.npmrc
+.authinfo
+auth.json
+credentials.json
+secrets.json
+*secret*
+*token*
+*password*
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.crt
+*.keystore
+*.jks
+*.asc
+*.gpg
+*.kdbx
+*.ovpn
+*.keychain
+*.keychain-db
+.aws/
+.ssh/
+.gnupg/
+
+# Apple signing / notarization / release artifacts
+*.mobileprovision
+*.provisionprofile
+*.developerprofile
+*.xcarchive
+*.ipa
+*.pkg
+*.dmg
+*.app
+.tauri/
+xcuserdata/
+*.xcuserstate
+
+# Local runtime data (never commit settings, chats, logs, PID files or DBs)
+*.log
+logs/
+*.pid
+*.jsonl
+*.ndjson
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+chats/
+chat-history/
+.simple-studio/
+
+# Model weights and local model caches (large and machine-specific)
+*.gguf
+*.safetensors
+*.mlx
+*.npz
+models/
+model-cache/
+hf-cache/
+.cache/huggingface/
+
+# Python virtualenvs / caches (MLX backend)
+.venv/
+venv/
+mlx-venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Node tooling
+node_modules/
 
 # Editor / tooling
 .idea/
 .vscode/
+*.swp
+*.swo
+*~
