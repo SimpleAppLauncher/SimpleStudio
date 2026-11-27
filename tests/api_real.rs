@@ -44,7 +44,20 @@ async fn cors_allows_tauri_webview_origin() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_eq!(allow_origin, "*");
+    assert_eq!(allow_origin, "tauri://localhost");
+    assert_ne!(allow_origin, "*", "CORS must not be open to every origin");
+
+    // A random website must not be able to drive the local API.
+    let resp = client()
+        .get(format!("{base}/v1/models"))
+        .header("Origin", "https://evil.example")
+        .send()
+        .await
+        .expect("GET /v1/models with hostile origin");
+    assert!(
+        resp.headers().get("access-control-allow-origin").is_none(),
+        "untrusted origins must not receive an allow-origin header"
+    );
 
     // Streaming chat POST is a preflighted request from the webview.
     let resp = client()

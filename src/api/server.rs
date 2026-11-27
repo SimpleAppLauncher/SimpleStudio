@@ -4,7 +4,7 @@
 
 use axum::{
     extract::Query,
-    http::StatusCode,
+    http::{header, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -15,6 +15,7 @@ use std::{
     net::{SocketAddr, TcpListener},
     sync::atomic::{AtomicU16, Ordering},
 };
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
     backend::{self, manager::ManagedBackend},
@@ -90,12 +91,17 @@ pub fn router() -> Router {
         .route("/v1/chat/completions", post(chat_completions))
         .fallback(not_found)
         // The Tauri webview loads the UI from `tauri://localhost`, so every
-        // API call is cross-origin. The server is bound to loopback only.
+        // API call is cross-origin. Only the app's own webview origins are
+        // allowed: a random website must not be able to drive the local API.
         .layer(
-            tower_http::cors::CorsLayer::new()
-                .allow_origin(tower_http::cors::Any)
-                .allow_methods(tower_http::cors::Any)
-                .allow_headers(tower_http::cors::Any),
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::list([
+                    HeaderValue::from_static("tauri://localhost"),
+                    HeaderValue::from_static("http://tauri.localhost"),
+                    HeaderValue::from_static("https://tauri.localhost"),
+                ]))
+                .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+                .allow_headers([header::CONTENT_TYPE]),
         )
 }
 

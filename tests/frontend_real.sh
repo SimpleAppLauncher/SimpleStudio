@@ -42,14 +42,16 @@ if grep -q 'fetch("/v1' frontend/dist/app.js; then
     echo "FAIL: relative /v1 fetch breaks under tauri://localhost"; fail=1
 fi
 
-
-exit $fail
-
 # S2 contract: settings dialog + model load/stop controls are wired.
 grep -q "/api/models/load" frontend/dist/app.js || { echo "FAIL: dist/app.js must call /api/models/load"; fail=1; }
 grep -q "settings-dialog" frontend/dist/index.html || { echo "FAIL: dist/index.html must ship the settings dialog"; fail=1; }
 grep -q "model-action" frontend/dist/index.html || { echo "FAIL: dist/index.html must ship the Load/Stop control"; fail=1; }
 grep -q "/api/logs" frontend/dist/app.js || { echo "FAIL: dist/app.js must poll /api/logs"; fail=1; }
 grep -q "logs-dialog" frontend/dist/index.html || { echo "FAIL: dist/index.html must ship the logs dialog"; fail=1; }
+
+# Markdown XSS regression suite (source and dist).
+if command -v node >/dev/null 2>&1; then
+    node --test frontend/markdown_test.mjs || { echo "FAIL: markdown safety tests"; fail=1; }
+fi
 
 exit $fail

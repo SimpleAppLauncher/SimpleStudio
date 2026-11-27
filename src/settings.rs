@@ -2,6 +2,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const APP_DIR: &str = "SimpleStudio";
@@ -109,7 +110,7 @@ impl AppSettings {
             fs::create_dir_all(parent)?;
         }
         let contents = serde_json::to_string_pretty(self)?;
-        fs::write(path, contents)?;
+        write_atomic(&path, &contents)?;
         Ok(())
     }
 
@@ -174,6 +175,35 @@ impl AppSettings {
         *self = candidate;
         Ok(())
     }
+}
+
+/// Write a file via a same-directory temporary file and rename. On Unix the
+/// file is created mode 0600: settings can contain executable paths.
+fn write_atomic(path: &Path, contents: &str) -> Result<()> {
+    let name = path
+        .file_name()
+        .context("settings path has no file name")?
+        .to_string_lossy();
+    let tmp = path.with_file_name(format!("{name}.tmp"));
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -255,5 +285,25 @@ mod tests {
 
         assert!(settings.merge(&serde_json::json!({ "llama_threads": 0 })).is_err());
         assert_eq!(settings.llama_threads, 8, "failed merge must not mutate");
+    }
+
+    #[test]
+    fn settings_are_written_privately_and_without_a_temporary_leftover() {
+        let dir = std::env::temp_dir().join(format!("simplestudio-settings-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        write_atomic(&path, "{\"theme\":\"dark\"}").unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"theme\":\"dark\"}");
+        assert!(!dir.join("settings.json.tmp").exists(), "temp file must be renamed");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "settings may contain sensitive paths");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -6,3 +6,4 @@ pub mod logs;
 pub mod models;
 pub mod backend;
 pub mod settings;
+pub mod single_instance;

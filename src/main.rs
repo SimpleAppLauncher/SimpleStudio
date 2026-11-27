@@ -1,4 +1,4 @@
-use simple_studio::{api, backend, logs, settings::AppSettings};
+use simple_studio::{api, backend, logs, settings::AppSettings, single_instance};
 
 #[tauri::command]
 fn get_settings() -> AppSettings {
@@ -44,6 +44,20 @@ fn stop_llama() -> Result<(), String> {
 }
 
 fn main() {
+    // Refuse a second copy before it can reap the first copy's engine or bind
+    // another API port. The lock is held until this process exits.
+    let _instance = match single_instance::acquire_default() {
+        Ok(Some(guard)) => guard,
+        Ok(None) => {
+            eprintln!("SimpleStudio is already running; refusing to start a second copy");
+            return;
+        }
+        Err(err) => {
+            eprintln!("SimpleStudio could not take its single-instance lock: {err}");
+            return;
+        }
+    };
+
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_settings,
@@ -54,6 +68,13 @@ fn main() {
         ])
         .setup(|_app| {
             let settings = AppSettings::load();
+            // Persist logs across crashes/force-quits. Best-effort: a failure
+            // here must not stop the app from starting.
+            if let Ok(dir) = AppSettings::data_dir() {
+                if let Err(err) = logs::init_file_logging(dir.join("logs")) {
+                    eprintln!("SimpleStudio file logging unavailable: {err}");
+                }
+            }
             // A force-quit cannot run our shutdown path; reap the engine the
             // previous run left behind before starting anything new.
             match backend::reap_orphans() {

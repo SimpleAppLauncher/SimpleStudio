@@ -6,6 +6,10 @@
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
+  function escapeAttr(s) {
+    return String(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
   // Inline formatting. `s` is already HTML-escaped.
   function inline(s) {
     var codes = [];
@@ -17,8 +21,9 @@
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
       .replace(/\[([^\]]+)\]\(((?:[^()]|\([^()]*\))*)\)/g, function (m, t, u) {
-        return /^(https?:\/\/|\/|#|mailto:)/i.test(u)
-          ? '<a href="' + u + '" target="_blank" rel="noopener">' + t + "</a>"
+        var safe = /^(https?:\/\/|\/|#|mailto:)/i.test(u) && !/[\s"'<>]/.test(u);
+        return safe
+          ? '<a href="' + escapeAttr(u) + '" target="_blank" rel="noopener noreferrer">' + t + "</a>"
           : t;
       });
     return s.replace(/\u0000(\d+)\u0000/g, function (m, i) {

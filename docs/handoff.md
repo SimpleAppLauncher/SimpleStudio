@@ -144,3 +144,44 @@ Mutation checks (each mutation failed its test, then was restored): live-app
 guard removed, port preflight removed, start lock removed, model identity
 removed. Full suite after fixes: Rust 61 pass / 0 fail, frontend 8/8, contract
 script PASS.
+
+## S4 — 2026-11-27
+
+Done:
+- Git repo initialized with `.gitignore`; baseline commit `9b6f0e8`.
+- Single-instance lock (`src/single_instance.rs`): second copy exits before it
+  can reap the first copy's engine. Held for the whole process lifetime.
+- Logs now also append to `~/Library/Application Support/SimpleStudio/logs/simplestudio.log`
+  with 5 MiB rotation and at most 3 files. Disk writes are best-effort; the
+  in-memory 800-line buffer and `/api/logs` still work. Tests cover disk append,
+  double-init, rotation, and concurrent log tests are serialized.
+- CORS is an explicit allowlist (`tauri://localhost`, `http://tauri.localhost`,
+  `https://tauri.localhost`) instead of `*`; methods GET/POST/OPTIONS; only
+  content-type is allowed. A hostile origin gets no allow-origin header.
+- Strict CSP added to `tauri.conf.json` (no inline/eval scripts, no remote
+  scripts, `object-src 'none'`, IPC + loopback API reachable).
+- Markdown link attribute injection fixed (`frontend/markdown.js`): URLs are
+  validated, quotes are escaped, `rel="noopener noreferrer"`; regression tests
+  in `frontend/markdown_test.mjs` cover quotes, `javascript:`, `data:`, `file:`
+  and escaped link text.
+- Settings writes are atomic and mode 0600 on Unix (`write_atomic`).
+- Drafted `PRIVACY.md`, `docs/legal-baseline.md`, `docs/security-baseline.md`,
+  and the durable pin list `docs/backlog.md`.
+- Subagents used: seaglass-alpha-free (logs), big-pickle (security audit),
+  hy4-flash-free (privacy/legal docs). No stealth-named model exists; seaglass
+  was the newest alpha.
+
+Tests:
+- `cargo test`: 40 lib + 26 integration, 0 failures.
+- `node --test frontend/markdown_test.mjs`: 8/8.
+- Pending at handoff: `frontend/app_test.mjs`, `tests/frontend_real.sh`,
+  mutation checks, and the final commit.
+
+Known:
+- No auth token yet. CORS/CSP reduce the browser attack chain, but a local
+  process can still call the loopback API. `POST /api/settings` can still set
+  `llama_server_path` / auto-start; this is pinned as high priority.
+- Logs and `/api/models` still expose absolute paths.
+- CSP has not been validated in a real Tauri build.
+- MLX and `niko1221/strata` are not implemented. Inkling remains unsupported.
+- See `docs/backlog.md` for everything deliberately deferred.
