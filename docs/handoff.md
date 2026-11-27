@@ -173,9 +173,13 @@ Done:
 
 Tests:
 - `cargo test`: 40 lib + 26 integration, 0 failures.
-- `node --test frontend/markdown_test.mjs`: 8/8.
-- Pending at handoff: `frontend/app_test.mjs`, `tests/frontend_real.sh`,
-  mutation checks, and the final commit.
+- `node --test frontend/app_test.mjs frontend/markdown_test.mjs`: 16/16.
+- `tests/frontend_real.sh`: PASS (also now runs the Markdown suite).
+- Mutation checks (each failed its test, then restored): single-instance lock
+  disabled, CORS evil origin allowed, CSP set to null, Markdown escaping
+  removed, settings mode changed to 0644, log rotation disabled.
+- Final commit: `ee38b74 feat: harden foundation with logs, single instance,
+  CSP/CORS, and XSS fix`.
 
 Known:
 - No auth token yet. CORS/CSP reduce the browser attack chain, but a local
