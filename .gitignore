@@ -1,0 +1,16 @@
+# Rust build output
+/target/
+
+# macOS
+.DS_Store
+
+# Local runtime data (never commit logs, settings, PID files or chats)
+*.log
+*.pid
+*.jsonl
+.env
+.env.*
+
+# Editor / tooling
+.idea/
+.vscode/

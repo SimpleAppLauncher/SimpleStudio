@@ -1,0 +1,89 @@
+use simple_studio::{api, backend, logs, settings::AppSettings};
+
+#[tauri::command]
+fn get_settings() -> AppSettings {
+    AppSettings::load()
+}
+
+#[tauri::command]
+fn set_settings(new_settings: AppSettings) -> Result<(), String> {
+    new_settings.save().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn server_status() -> serde_json::Value {
+    let current = AppSettings::load();
+    let bound = api::server::bound_port();
+    let port = if bound != 0 {
+        bound
+    } else {
+        current.effective_port()
+    };
+    serde_json::json!({
+        "running": bound != 0,
+        "port": port,
+        "host": current.host,
+    })
+}
+
+/// Spawn llama-server for a GGUF model chosen by the UI.
+#[tauri::command]
+async fn start_llama(model_path: String) -> Result<(), String> {
+    let mut settings = AppSettings::load();
+    backend::manager::start(&model_path)
+        .await
+        .map_err(|err| err.to_string())?;
+    settings.last_llama_model_path = Some(model_path);
+    settings.save().map_err(|err| err.to_string())
+}
+
+/// Stop the tracked llama-server process.
+#[tauri::command]
+fn stop_llama() -> Result<(), String> {
+    backend::manager::stop("llama").map_err(|err| err.to_string())
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            set_settings,
+            server_status,
+            start_llama,
+            stop_llama
+        ])
+        .setup(|_app| {
+            let settings = AppSettings::load();
+            // A force-quit cannot run our shutdown path; reap the engine the
+            // previous run left behind before starting anything new.
+            match backend::reap_orphans() {
+                Ok(Some(pid)) => {
+                    logs::push("app", format!("reaped orphan engine pid={pid}"));
+                    println!("SimpleStudio reaped orphan llama-server pid {pid}");
+                }
+                Ok(None) => {}
+                Err(err) => eprintln!("SimpleStudio orphan cleanup failed: {err}"),
+            }
+            logs::push("app", "SimpleStudio started");
+            match api::server::start_background_server(&settings) {
+                Ok(port) => println!("SimpleStudio API listening on 127.0.0.1:{port}"),
+                Err(err) => eprintln!("SimpleStudio API failed to start: {err}"),
+            }
+            // Phase 7: auto-start the llama backend from settings when enabled.
+            if settings.auto_start_llama {
+                let settings = settings.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = backend::manager::start_from_settings(&settings).await {
+                        eprintln!("SimpleStudio auto-start failed: {err}");
+                    }
+                });
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!());
+
+    // Killing on the way out covers normal window-close shutdown.
+    backend::manager::shutdown();
+    backend::shutdown();
+    app.expect("error while running SimpleStudio");
+}

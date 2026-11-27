@@ -1,0 +1,261 @@
+{
+  "generated_at": "2026-11-24T08:52:05+00:00",
+  "total_models": 6,
+  "total_size_bytes": 34520263540,
+  "models": [
+    {
+      "name": "Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-mlx-2bit-compact",
+      "path": "/Users/giathinh/.lmstudio/models/3hs4n/Ternary-Bonsai-2-27B-Uncensored-Heretic-v2-mlx-2bit-compact",
+      "size": 8421482294,
+      "size_human": "7.8 GB",
+      "format": "mlx",
+      "source": "lmstudio",
+      "org": "3hs4n",
+      "metadata": {
+        "config_source": "config.json",
+        "config": {
+          "model_type": "prism_hadamard_qwen35",
+          "quantization": {
+            "bits": 2,
+            "group_size": 128,
+            "mode": "affine"
+          },
+          "schema_version": 2,
+          "text_config": {
+            "model_type": "qwen3_5_text",
+            "dtype": "bfloat16",
+            "vocab_size": 248320,
+            "hidden_size": 5120,
+            "num_hidden_layers": 64,
+            "num_attention_heads": 24,
+            "num_key_value_heads": 4,
+            "intermediate_size": 17408,
+            "max_position_embeddings": 262144
+          },
+          "vision_config": {
+            "model_type": "qwen3_5",
+            "hidden_size": 1152,
+            "intermediate_size": 4304
+          }
+        },
+        "tokenizer": {
+          "source": "tokenizer.json",
+          "name": null,
+          "vocab_size": 248044
+        },
+        "safetensors_files": 1,
+        "safetensors_bytes": 8408001336,
+        "params_estimate_b": 33.63,
+        "params_estimate_basis": "2-bit"
+      }
+    },
+    {
+      "name": "gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit",
+      "path": "/Users/giathinh/.lmstudio/models/ailexleon/gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit",
+      "size": 6773373496,
+      "size_human": "6.3 GB",
+      "format": "mlx",
+      "source": "lmstudio",
+      "org": "ailexleon",
+      "metadata": {
+        "config_source": "config.json",
+        "config": {
+          "architectures": [
+            "Gemma4UnifiedForConditionalGeneration"
+          ],
+          "model_type": "gemma4_unified",
+          "dtype": "bfloat16",
+          "quantization": {
+            "group_size": 64,
+            "bits": 4,
+            "mode": "affine"
+          },
+          "quantization_config": {
+            "group_size": 64,
+            "bits": 4,
+            "mode": "affine"
+          },
+          "text_config": {
+            "model_type": "gemma4_unified_text",
+            "dtype": "bfloat16",
+            "vocab_size": 262144,
+            "hidden_size": 3840,
+            "num_hidden_layers": 48,
+            "num_attention_heads": 16,
+            "num_key_value_heads": 8,
+            "intermediate_size": 15360,
+            "max_position_embeddings": 262144
+          },
+          "vision_config": {
+            "architectures": null,
+            "model_type": "gemma4_unified_vision",
+            "dtype": "bfloat16"
+          },
+          "audio_config": {
+            "architectures": null,
+            "model_type": "gemma4_unified_audio",
+            "dtype": "bfloat16"
+          }
+        },
+        "tokenizer": {
+          "source": "tokenizer.json",
+          "name": null,
+          "vocab_size": 262144
+        },
+        "safetensors_files": 2,
+        "safetensors_bytes": 6741039511,
+        "params_estimate_b": 13.48,
+        "params_estimate_basis": "4-bit"
+      }
+    },
+    {
+      "name": "Inkling-2-Mini-Uncensored-GGUF",
+      "path": "/Users/giathinh/.lmstudio/models/AtomicChat/Inkling-2-Mini-Uncensored-GGUF",
+      "size": 9304440128,
+      "size_human": "8.7 GB",
+      "format": "gguf",
+      "source": "lmstudio",
+      "org": "AtomicChat",
+      "metadata": {
+        "gguf_version": 3,
+        "tensor_count": 704,
+        "architecture": "inkling2_loop",
+        "file_type": 19,
+        "model_name": "Inkling-2-Mini",
+        "file_type_name": "IQ2_XXS",
+        "files": [
+          {
+            "file": "Inkling-2-Mini-Uncensored-AD-IQ2_M.gguf",
+            "size": 8665091680,
+            "version": 3,
+            "tensor_count": 704,
+            "general.architecture": "inkling2_loop",
+            "general.name": "Inkling-2-Mini",
+            "general.file_type": 19
+          },
+          {
+            "file": "mmproj-Inkling-2-Mini-Uncensored-F16.gguf",
+            "size": 639348448,
+            "version": 3,
+            "tensor_count": 422,
+            "general.architecture": "clip",
+            "general.name": "Inkling-2-Mini",
+            "general.file_type": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "LFM3-1.7B-GGUF",
+      "path": "/Users/giathinh/.lmstudio/models/LiquidAI/LFM3-1.7B-GGUF",
+      "size": 1846238496,
+      "size_human": "1.7 GB",
+      "format": "gguf",
+      "source": "lmstudio",
+      "org": "LiquidAI",
+      "metadata": {
+        "gguf_version": 3,
+        "tensor_count": 287,
+        "architecture": "lfm3",
+        "file_type": 7,
+        "model_name": "LFM3 1.7B",
+        "file_type_name": "Q8_0",
+        "files": [
+          {
+            "file": "LFM3-1.7B-Q8_0.gguf",
+            "size": 1846238496,
+            "version": 3,
+            "tensor_count": 287,
+            "general.architecture": "lfm3",
+            "general.name": "LFM3 1.7B",
+            "general.file_type": 7
+          }
+        ]
+      }
+    },
+    {
+      "name": "LFM3-Omni-2B-GGUF",
+      "path": "/Users/giathinh/.lmstudio/models/LiquidAI/LFM3-Omni-2B-GGUF",
+      "size": 2796082016,
+      "size_human": "2.6 GB",
+      "format": "gguf",
+      "source": "lmstudio",
+      "org": "LiquidAI",
+      "metadata": {
+        "gguf_version": 3,
+        "tensor_count": 287,
+        "architecture": "lfm3",
+        "file_type": 7,
+        "model_name": "LFM3 Omni 2B",
+        "file_type_name": "Q8_0",
+        "files": [
+          {
+            "file": "LFM3-Omni-2B-Q8_0.gguf",
+            "size": 1846240768,
+            "version": 3,
+            "tensor_count": 287,
+            "general.architecture": "lfm3",
+            "general.name": "LFM3 Omni 2B",
+            "general.file_type": 7
+          },
+          {
+            "file": "mmproj-LFM3-Omni-2B-F16.gguf",
+            "size": 949841248,
+            "version": 3,
+            "tensor_count": 458,
+            "general.architecture": "clip",
+            "general.name": "LFM3 Omni 2B",
+            "general.file_type": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "Inkling-2-Mini-LookAtMyQuant-5.4GB",
+      "path": "/Users/giathinh/.lmstudio/models/shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-5.4GB",
+      "size": 5378647110,
+      "size_human": "5.0 GB",
+      "format": "mlx",
+      "source": "lmstudio",
+      "org": "shinmegamiboson",
+      "metadata": {
+        "config_source": "config.json",
+        "config": {
+          "architectures": [
+            "Inkling2LoopForConditionalGeneration"
+          ],
+          "model_type": "inkling2_loop",
+          "quantization_config": {
+            "quant_method": "modelopt",
+            "quant_algo": "NVFP4"
+          },
+          "text_config": {
+            "model_type": "inkling2_loop_text",
+            "torch_dtype": "bfloat16",
+            "vocab_size": 201024,
+            "hidden_size": 2304,
+            "num_hidden_layers": 24,
+            "num_attention_heads": 24,
+            "num_key_value_heads": 8,
+            "intermediate_size": 1152
+          },
+          "vision_config": {
+            "model_type": "inkling2_vision",
+            "hidden_size": 1024,
+            "num_hidden_layers": 23,
+            "num_attention_heads": 16
+          }
+        },
+        "tokenizer": {
+          "source": "tokenizer.json",
+          "name": null,
+          "vocab_size": 199998
+        },
+        "safetensors_files": 1,
+        "safetensors_bytes": 121820328,
+        "params_estimate_b": 0.24,
+        "params_estimate_basis": "16-bit (assumed)"
+      }
+    }
+  ]
+}

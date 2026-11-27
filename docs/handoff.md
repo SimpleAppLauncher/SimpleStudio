@@ -1,0 +1,146 @@
+# SimpleStudio — session handoff
+
+Append one entry per working session. Keep it short.
+
+## S1 — 2026-11-24
+
+Done:
+- Launched the real Tauri app (`cargo run`) and verified the window renders.
+- Fixed webview↔API integration: UI now calls `http://127.0.0.1:<port>` using
+  `server_status` via `window.__TAURI__` (`withGlobalTauri: true`), plus a CORS
+  layer on axum (`access-control-allow-origin: *`, loopback-only server).
+- API server falls back to an ephemeral port when the configured port is busy
+  (LM Studio owns 1234 by default).
+- UI renders `reasoning_content` deltas (LFM3 emits ~1082 reasoning chunks
+  before 4 content chunks; previously the window looked frozen).
+- `/v1/models` sorts GGUF before MLX so the default selection is runnable.
+- Tests added: CORS/preflight, busy-port fallback, GGUF-first ordering,
+  frontend absolute-base contract. Each was mutation-checked (fix removed ->
+  test fails -> fix restored).
+- `docs/rename-checklist.md` generated (60 occurrences, SimpleStudio ->
+  SimpleStudio); rename not applied yet.
+
+Broken / known:
+- No UI to load/stop models yet; smoke test relied on `auto_start_llama: true`
+  + `last_llama_model_path` in settings. S2 must add Load/Stop.
+- Image attach button collects images but they are never sent; hide it.
+- llama-server stderr goes to /dev/null; no logs surface (S4 logs drawer).
+- Aborting a stream client-side (curl `head`) left llama-server returning
+  `Compute error` until restart — backend slot poisoning; needs handling.
+- Force-quitting the app once left `llama-server` orphaned; verify kill-on-quit.
+- Default model is Inkling GGUF (unsupported arch by llama.cpp b12359); needs a
+  "can't run" badge and a sane default (loaded model).
+- Synthetic keystrokes into the webview are blocked by macOS TCC, so UI typing
+  still needs one manual check.
+
+Tests (end of session):
+- lib 21/21, api_real 4/4, server_mode 1/1, pm_real 2/2, llama_real 1/1,
+  stream_real 1/1, gguf_llama 3/3 (Inkling skipped), frontend_real PASS.
+- App idle memory observed: ~34.6 MB (budget 200 MB).
+
+Next: S2 — settings page (path/port/threads, backend as source of truth) +
+model list with Load/Stop and runnability badges.
+
+## S2 — 2026-11-25
+
+Done:
+- Renamed the project to SimpleStudio (S0): crate, identifier
+  `ai.simple-studio.macos`, UI strings, env vars, settings dir. Old
+  `~/Library/Application Support/LiteStudio/settings.json` is read once and
+  migrated to `SimpleStudio/settings.json`. Backup of the pre-rename tree:
+  `$TMPDIR/simplestudio-pre-rename.tgz`.
+- Model manager: `GET /api/models` now returns `{llama_build, models, loaded}`
+  with per-model `runnable`/`reason`/`weights_path`; `POST /api/models/load`
+  and `POST /api/models/unload`. Runnability comes from the exact
+  architecture list of llama.cpp b12359 (172 names, verified against
+  `llama-arch.cpp`; see `docs/llama-arch-support.md`). mmproj/clip files are
+  never chosen as chat weights.
+- Chat without a loaded model returns 409 `{error:{code:"no_model"}}` instead
+  of the old 503 stub.
+- Settings: `/api/settings` validates ports (1–65535, must differ) and threads
+  (1–256); failed merges no longer mutate saved settings. New settings dialog
+  in the UI (llama path/port, threads, API port, auto-start) with a restart
+  hint for the API port.
+- UI: Load/Stop button with loaded-state dot, unsupported models labelled with
+  the reason, no-model empty state, chat blocked until a model is loaded,
+  text-only messages (image attach hidden until the pipeline exists).
+- Tests: Rust 48/48 (lib 27, api_real 4, api_surface 11, server_mode 1,
+  llama_real 1, stream_real 1, pm_real 2, gguf_llama 1), frontend node 7/7,
+  `tests/frontend_real.sh` PASS. Mutation-checked: allowing unsupported
+  architectures and changing the `no_model` code both turn tests red.
+- Real app E2E on port 49980 (1234 busy): inventory → load LFM3-1.7B →
+  streamed reasoning+content → second load 409 → unload → chat 409. Idle app
+  RSS 97 MB (debug build).
+
+Known / next:
+- Inkling GGUF still cannot run (architecture absent from b12359).
+- MLX models remain listed but not runnable until S6–S8.
+- Client abort can still poison the llama-server slot; logs still go to
+  /dev/null; force-quit can orphan llama-server (S4/S5).
+- Repo folder is still `~/code/LiteStudio`; rename to `~/code/SimpleStudio`
+  when convenient.
+- Settings left as: auto_start off, last model LFM3-1.7B, llama port 1245.
+
+## S3 — 2026-11-26
+
+Done:
+- Repo folder moved to `~/code/SimpleStudio`.
+- Abort investigation (no code change): aborting a streamed request does **not**
+  poison `llama-server`. Direct and through the app proxy it logs
+  `srv stop: cancel task`, releases the slot, and the next request returns 200
+  in ~0.25s. The S1 note about a poisoned slot was wrong or transient.
+- Logs: `src/logs.rs` keeps an 800-line ring buffer; engine stdout/stderr are
+  piped into it instead of /dev/null. `GET /api/logs?limit=N` returns
+  `{lines:[{ts,source,line}]}`; the sidebar "Logs" button opens a drawer that
+  polls every 2s and can copy the buffer.
+- Orphans: `src/backend/pidfile.rs` records `{pid,port,binary,model_path}` in
+  `llama.pid` under the app data dir. On startup the app reaps a leftover
+  engine only when the process is alive, its command line contains the
+  configured binary, `--port`, and the recorded port (zombies count as dead;
+  SIGTERM then SIGKILL). Unrelated/recycled PIDs are never killed.
+- Crashes: `ProcessManager::reconcile()` clears stale records when the engine
+  died; `/api/models` reports `loaded: null`, `/api/backends` is empty, and a
+  fresh load works without duplicate entries. Crash is logged.
+- Tests: Rust 54/54 (lib 32, api_surface 12, api_real 4, gguf 1, llama 1,
+  pm 2, server_mode 1, stream 1), frontend node 8/8, `frontend_real.sh` PASS.
+  Mutation-checked: disabling the PID match killed the unrelated-process test;
+  skipping the record clear killed the reconcile test.
+- Real E2E: load → logs show engine output → `kill -9` app → orphan confirmed →
+  relaunch reaps it ("reaped orphan engine", old PID gone) → load/chat work →
+  `kill -9` engine → models/backends empty → reload works, one record.
+
+Known:
+- SIGKILL still leaves the engine running until the next launch reaps it; this
+  is the designed fallback. Normal quit kills it via `backend::shutdown()`.
+- MLX backend still pending (S6–S8); Inkling GGUF remains unsupported.
+
+### S3 adversarial round (same day)
+
+The first S3 suite passed on the first try, so it was tightened until it failed.
+Four real bugs surfaced and are fixed:
+
+1. Concurrent `/api/models/load` calls all returned 200 (4/4). Losers raced past
+   the "already loaded" check, readied against the winner's `/health`, and the
+   registry replacement killed each other's engines. A global async start lock
+   now serializes starts; losers get `409 {"code":"already_loaded"}`.
+   Test: `tests/reliability.rs::concurrent_loads_have_one_winner_and_conflicts`.
+2. A foreign `/health` on the configured port made a child that failed to bind
+   look ready. `llama::start` now preflights the port (clear "already in use"
+   error) and `wait_until_ready` aborts as soon as the child dies.
+   Test: `load_fails_when_port_is_owned_by_another_server`.
+3. The reaper trusted the *current* settings binary and ignored the model, so
+   changing `llama_server_path` leaked orphans and a recycled PID could be
+   killed for a different model. It now matches the recorded binary **and**
+   model path from the PID file. Tests:
+   `reaps_recorded_engine_even_if_settings_changed`,
+   `does_not_reap_when_recorded_model_differs`.
+4. A second app instance would reap the first instance's engine, and corrupt
+   PID files lingered. `PidRecord` now stores `app_pid`; reaping is skipped
+   while the owning app is alive, and unreadable PID files are removed.
+   Tests: `does_not_reap_engine_owned_by_a_live_app`,
+   `removes_a_corrupt_pid_file_without_killing_anything`.
+
+Mutation checks (each mutation failed its test, then was restored): live-app
+guard removed, port preflight removed, start lock removed, model identity
+removed. Full suite after fixes: Rust 61 pass / 0 fail, frontend 8/8, contract
+script PASS.

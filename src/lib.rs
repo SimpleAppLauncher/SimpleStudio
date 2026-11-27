@@ -1,0 +1,8 @@
+//! SimpleStudio backend library: persisted settings, the llama.cpp adapter and
+//! the axum API surface. The Tauri application entry point lives in `main.rs`.
+
+pub mod api;
+pub mod logs;
+pub mod models;
+pub mod backend;
+pub mod settings;

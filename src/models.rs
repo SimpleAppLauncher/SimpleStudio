@@ -1,0 +1,267 @@
+//! Model inventory view: turns the discovery artifact into the shape the UI
+//! needs, and decides which models the pinned llama.cpp build can load.
+//!
+//! The discovery script (`scripts/discover_models.py`) owns filesystem
+//! scanning and GGUF header parsing. This module only refuses to duplicate
+//! that work at runtime: it reads the artifact and applies engine-specific
+//! rules.
+
+use serde::Serialize;
+use serde_json::Value;
+use std::{fs, path::PathBuf};
+
+use crate::backend::{self, manager};
+
+/// llama.cpp release the app fetches and tests against.
+pub const LLAMA_BUILD: &str = "b12359";
+
+/// Architectures registered by llama.cpp b12359 (`LLM_ARCH_NAMES` in
+/// `src/llama-arch.cpp`). Verified against the pinned tag; see
+/// `docs/llama-arch-support.md`. Non-chat entries (`clip`, `t5encoder`, ...)
+/// are harmless here: only GGUF files that report them could match.
+pub const SUPPORTED_ARCHS: &[&str] = &[
+    "clip", "llama", "llama4", "deci", "falcon", "grok", "gpt2", "gptj",
+    "gptneox", "mpt", "baichuan", "starcoder", "refact", "bert", "modern-bert", "nomic-bert",
+    "nomic-bert-moe", "neo-bert", "jina-bert-v2", "jina-bert-v3", "eurobert", "bloom", "stablelm", "qwen",
+    "qwen2", "qwen2moe", "qwen2vl", "sensenova_u1", "qwen3", "flint", "qwen3moe", "clover_moe",
+    "qwen3next", "qwen3vl", "qwen3vlmoe", "qwen35", "qwen35moe", "clef", "vllm-decision2", "qwen4exp",
+    "phi2", "phi3", "phimoe", "plamo", "plamo2", "plamo3", "codeshell", "orion",
+    "internlm2", "minicpm", "minicpm3", "gemma", "gemma2", "gemma3", "gemma3n", "gemma4",
+    "gemma4-assistant", "gemma-embedding", "gemma-embedding2", "starcoder2", "mamba", "mamba2", "maple", "jamba",
+    "falcon-h1", "xverse", "command-r", "cohere2", "cohere2moe", "dbrx", "olmo", "olmo2",
+    "olmoe", "muse-glimmer", "muse-spark", "openelm", "arctic", "deepseek", "deepseek2", "deepseek2-ocr",
+    "deepseek32", "deepseek4", "deepseek41", "xing4_0", "chatglm", "glm4", "glm4moe", "glm-dsa",
+    "bitnet", "t5", "t5encoder", "jais", "jais2", "nemotron", "nemotron_h", "nemotron_h_moe",
+    "metis16", "exaone", "exaone4", "exaone-moe", "rwkv6", "rwkv6qwen2", "rwkv7", "arwkv7",
+    "granite", "granitemoe", "granitehybrid", "graniteswitch", "granite_swa", "chameleon", "wavtokenizer-dec", "plm",
+    "bailingmoe", "bailingmoe2", "bailingmoe3", "dots1", "dots3note", "arcee", "afmoe", "laguna",
+    "ernie4_5", "ernie4_5-moe", "hunyuan-moe", "hunyuan-dense", "hunyuan_vl", "hy_v3", "hy_v4", "smollm3",
+    "gpt-oss", "lfm2", "lfm2moe", "lfm3", "dream", "smallthinker", "llada", "llada-moe",
+    "seed_oss", "grovemoe", "apertus", "minimax-01", "hrm_text", "limite", "minimax-m2", "minimax-m3",
+    "cogvlm", "rnd1", "pangu-embedded", "mistral3", "eagle3", "dflash", "mistral4", "mistral-large4",
+    "paddleocr", "mimo2", "step35", "spark2_5", "llama-embed", "maincoder", "maion-coder", "kimi-linear",
+    "kimi-k3", "kimi-k31", "glm5-next", "talkie", "mellum", "nanbeige", "qwen3tts", "pockettts",
+    "k2-horizon", "beam", "kolibri1", "ricursive",
+];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelView {
+    pub name: String,
+    pub path: String,
+    pub format: String,
+    pub architecture: Option<String>,
+    pub size: u64,
+    pub size_human: String,
+    /// The GGUF weights file `llama-server` should load (mmproj/clip excluded).
+    pub weights_path: Option<String>,
+    pub runnable: bool,
+    /// Empty when runnable; explains the missing capability otherwise.
+    pub reason: String,
+    pub loaded: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LoadedModel {
+    pub name: String,
+    pub model_path: String,
+    pub port: u16,
+    pub started_at: String,
+}
+
+pub fn inventory_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("artifacts")
+        .join("models-inventory.json")
+}
+
+pub fn read_inventory() -> Value {
+    fs::read_to_string(inventory_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({ "models": [] }))
+}
+
+/// Pick the main weights file out of a GGUF directory: the first file that is
+/// neither a vision projector (`mmproj-*`) nor a `clip` architecture.
+fn weights_file(model: &Value) -> Option<String> {
+    let files = model
+        .get("metadata")?
+        .get("files")?
+        .as_array()?;
+    let dir = model.get("path")?.as_str()?;
+    let chosen = files.iter().find(|file| {
+        let name = file.get("file").and_then(Value::as_str).unwrap_or("");
+        let arch = file
+            .get("general.architecture")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        !name.to_ascii_lowercase().starts_with("mmproj") && arch != "clip"
+    })?;
+    let file = chosen.get("file")?.as_str()?;
+    Some(PathBuf::from(dir).join(file).display().to_string())
+}
+
+fn runnability(format: &str, arch: Option<&str>, weights: Option<&str>) -> (bool, String) {
+    if format != "gguf" {
+        return (false, "MLX backend lands in a later session".to_string());
+    }
+    if weights.is_none() {
+        return (false, "No weights file found in the model directory".to_string());
+    }
+    match arch {
+        Some(arch) if SUPPORTED_ARCHS.contains(&arch) => (true, String::new()),
+        Some(arch) => (
+            false,
+            format!("llama.cpp {LLAMA_BUILD} does not support the '{arch}' architecture"),
+        ),
+        None => (false, "GGUF header did not report an architecture".to_string()),
+    }
+}
+
+/// Every discovered model, GGUF first (those are runnable today).
+pub fn model_views() -> Vec<ModelView> {
+    let inventory = read_inventory();
+    let loaded = loaded_model();
+    let mut views: Vec<ModelView> = inventory
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|models| models.iter().map(view_from).collect())
+        .unwrap_or_default();
+
+    for view in &mut views {
+        view.loaded = loaded
+            .as_ref()
+            .is_some_and(|current| current.model_path == view.weights_path.clone().unwrap_or_default());
+    }
+
+    views.sort_by_key(|view| {
+        let format_rank = if view.format == "gguf" { 0 } else { 1 };
+        (format_rank, view.name.clone())
+    });
+    views
+}
+
+fn view_from(model: &Value) -> ModelView {
+    let format = model
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let arch = model
+        .get("metadata")
+        .and_then(|meta| meta.get("architecture"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let weights = if format == "gguf" {
+        weights_file(model)
+    } else {
+        None
+    };
+    let (runnable, reason) = runnability(&format, arch.as_deref(), weights.as_deref());
+
+    ModelView {
+        name: model
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("unnamed")
+            .to_string(),
+        path: model
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        size: model.get("size").and_then(Value::as_u64).unwrap_or(0),
+        size_human: model
+            .get("size_human")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        format,
+        architecture: arch,
+        weights_path: weights,
+        runnable,
+        reason,
+        loaded: false,
+    }
+}
+
+/// The live backend, if the manager tracks one and its process is alive.
+pub fn loaded_model() -> Option<LoadedModel> {
+    let backend = manager::list().into_iter().last()?;
+    let alive = backend::current_llama().is_some_and(|adapter| adapter.is_alive());
+    if !alive {
+        return None;
+    }
+    let name = model_views_without_loaded()
+        .into_iter()
+        .find(|view| view.weights_path.as_deref() == Some(backend.model_path.as_str()))
+        .map(|view| view.name)
+        .unwrap_or_else(|| {
+            PathBuf::from(&backend.model_path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| backend.model_path.clone())
+        });
+    Some(LoadedModel {
+        name,
+        model_path: backend.model_path,
+        port: backend.port,
+        started_at: chrono::DateTime::<chrono::Utc>::from(backend.started_at)
+            .to_rfc3339(),
+    })
+}
+
+/// Inventory views without consulting process state (avoids recursion from
+/// `loaded_model`, which only needs the weights-path index).
+fn model_views_without_loaded() -> Vec<ModelView> {
+    let inventory = read_inventory();
+    inventory
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|models| models.iter().map(view_from).collect())
+        .unwrap_or_default()
+}
+
+pub fn find_model(name: &str) -> Option<ModelView> {
+    model_views().into_iter().find(|view| view.name == name)
+}
+
+pub fn find_by_weights_path(path: &str) -> Option<ModelView> {
+    model_views()
+        .into_iter()
+        .find(|view| view.weights_path.as_deref() == Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runnability_uses_the_pinned_architecture_list() {
+        assert!(runnability("gguf", Some("lfm3"), Some("/models/x.gguf")).0);
+        assert!(runnability("gguf", Some("qwen3"), Some("/models/x.gguf")).0);
+
+        let (ok, reason) = runnability("gguf", Some("inkling2_loop"), Some("/models/x.gguf"));
+        assert!(!ok);
+        assert!(reason.contains("inkling2_loop"), "{reason}");
+
+        assert!(!runnability("mlx", None, None).0);
+        assert!(!runnability("gguf", Some("lfm3"), None).0, "no weights means no load");
+        assert!(!runnability("gguf", None, Some("/models/x.gguf")).0);
+    }
+
+    #[test]
+    fn gguf_views_point_at_a_real_weights_file() {
+        for view in model_views() {
+            if view.format != "gguf" {
+                continue;
+            }
+            let weights = view.weights_path.as_deref().expect("gguf needs weights");
+            assert!(weights.ends_with(".gguf"), "{weights}");
+            assert!(
+                !weights.to_ascii_lowercase().contains("mmproj"),
+                "vision projector must never be the chat weights: {weights}"
+            );
+        }
+    }
+}

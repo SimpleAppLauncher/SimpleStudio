@@ -1,0 +1,259 @@
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const APP_DIR: &str = "SimpleStudio";
+/// Pre-rename directory; settings are migrated on first read.
+const LEGACY_APP_DIR: &str = "LiteStudio";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub theme: String,
+    /// Legacy field kept for existing settings files / Tauri callers.
+    pub port: u16,
+    pub host: String,
+    pub model_dirs: Vec<String>,
+    pub server_running: bool,
+    /// Port the axum API binds to (overridden by `SIMPLESTUDIO_PORT` when set).
+    pub server_port: u16,
+    /// Path to the `llama-server` binary. `None` means the llama backend is
+    /// unavailable (nothing to spawn).
+    pub llama_server_path: Option<String>,
+    /// Port `llama-server` listens on (overridden by `SIMPLESTUDIO_LLAMA_PORT`).
+    pub llama_port: u16,
+    /// Value passed to `llama-server --threads` (4 suits macOS arm64).
+    pub llama_threads: u32,
+    /// Start the llama backend automatically when the app launches.
+    pub auto_start_llama: bool,
+    /// Model path the last successful llama start used; feeds auto-start.
+    #[serde(default)]
+    pub last_llama_model_path: Option<String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: "auto".to_string(),
+            port: 1234,
+            host: "127.0.0.1".to_string(),
+            model_dirs: vec!["~/.lmstudio/models".to_string()],
+            server_running: false,
+            server_port: 1234,
+            llama_server_path: None,
+            llama_port: 1245,
+            llama_threads: 4,
+            auto_start_llama: false,
+            last_llama_model_path: None,
+        }
+    }
+}
+
+fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(std::env::var("HOME").context("HOME is not set")?))
+}
+
+fn app_dir(home: &Path, name: &str) -> PathBuf {
+    home.join("Library")
+        .join("Application Support")
+        .join(name)
+        .join("settings.json")
+}
+
+impl AppSettings {
+    /// ~/Library/Application Support/SimpleStudio/settings.json
+    pub fn path() -> Result<PathBuf> {
+        Ok(Self::path_in(&home()?))
+    }
+
+    pub fn data_dir() -> Result<PathBuf> {
+        Ok(home()?.join("Library").join("Application Support").join(APP_DIR))
+    }
+
+    fn path_in(home: &Path) -> PathBuf {
+        app_dir(home, APP_DIR)
+    }
+
+    fn legacy_path_in(home: &Path) -> PathBuf {
+        app_dir(home, LEGACY_APP_DIR)
+    }
+
+    /// Load settings, falling back to defaults on any read/parse problem.
+    /// Reads the pre-rename LiteStudio directory when the new one is empty.
+    pub fn load() -> Self {
+        let home = match home() {
+            Ok(home) => home,
+            Err(_) => return Self::default(),
+        };
+        Self::load_paths(&Self::path_in(&home), &Self::legacy_path_in(&home))
+    }
+
+    fn load_paths(primary: &Path, legacy: &Path) -> Self {
+        for path in [primary, legacy] {
+            if let Ok(contents) = fs::read_to_string(path) {
+                if let Ok(settings) = serde_json::from_str(&contents) {
+                    return settings;
+                }
+            }
+        }
+        Self::default()
+    }
+
+    /// Persist settings as pretty JSON, creating the parent directory if needed.
+    pub fn save(&self) -> Result<()> {
+        self.validate()?;
+        let path = Self::path()?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let contents = serde_json::to_string_pretty(self)?;
+        fs::write(path, contents)?;
+        Ok(())
+    }
+
+    /// Reject values that would make either server unusable. Empty paths are
+    /// allowed: the user may configure the binary after first launch.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=65535).contains(&self.server_port),
+            "server_port must be between 1 and 65535"
+        );
+        ensure!(
+            (1..=65535).contains(&self.llama_port),
+            "llama_port must be between 1 and 65535"
+        );
+        ensure!(
+            self.server_port != self.llama_port,
+            "server_port and llama_port must differ"
+        );
+        ensure!(
+            (1..=256).contains(&self.llama_threads),
+            "llama_threads must be between 1 and 256"
+        );
+        Ok(())
+    }
+
+    /// `SIMPLESTUDIO_PORT` wins when set and valid; otherwise the configured
+    /// `server_port` (default 1234) is used.
+    pub fn effective_port(&self) -> u16 {
+        std::env::var("SIMPLESTUDIO_PORT")
+            .ok()
+            .and_then(|value| value.trim().parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .unwrap_or(self.server_port)
+    }
+
+    /// `SIMPLESTUDIO_LLAMA_PORT` wins when set and valid; otherwise the
+    /// configured `llama_port` (default 1245) is used.
+    pub fn effective_llama_port(&self) -> u16 {
+        std::env::var("SIMPLESTUDIO_LLAMA_PORT")
+            .ok()
+            .and_then(|value| value.trim().parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .unwrap_or(self.llama_port)
+    }
+
+    /// Overlay a partial JSON object onto the current settings, leaving
+    /// unspecified fields untouched.
+    pub fn merge(&mut self, patch: &Value) -> Result<()> {
+        let patch = patch
+            .as_object()
+            .context("settings patch must be a JSON object")?;
+        let mut current = serde_json::to_value(&*self).context("serialize settings")?;
+        let current = current
+            .as_object_mut()
+            .expect("AppSettings serializes to an object");
+        for (key, value) in patch {
+            current.insert(key.clone(), value.clone());
+        }
+        let candidate: AppSettings = serde_json::from_value(Value::Object(current.clone()))
+            .context("invalid settings values")?;
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_preserves_unspecified_fields() {
+        let mut settings = AppSettings::default();
+        settings.theme = "dark".to_string();
+        settings.server_port = 2048;
+        settings
+            .merge(&serde_json::json!({ "model_dirs": ["/tmp/models"] }))
+            .unwrap();
+
+        assert_eq!(settings.theme, "dark");
+        assert_eq!(settings.server_port, 2048);
+        assert_eq!(settings.model_dirs, vec!["/tmp/models"]);
+    }
+
+    #[test]
+    fn auto_start_defaults_off_and_last_model_unset() {
+        let settings = AppSettings::default();
+        assert!(!settings.auto_start_llama);
+        assert!(settings.last_llama_model_path.is_none());
+    }
+
+    #[test]
+    fn settings_path_uses_the_simple_studio_directory() {
+        let path = AppSettings::path_in(Path::new("/Users/someone"));
+        assert!(path.ends_with("Library/Application Support/SimpleStudio/settings.json"));
+    }
+
+    #[test]
+    fn legacy_lite_studio_settings_are_migrated_on_read() {
+        let dir = std::env::temp_dir().join(format!("simplestudio-migrate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let legacy = dir.join("LiteStudio/settings.json");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+
+        let mut old = AppSettings::default();
+        old.llama_threads = 6;
+        fs::write(&legacy, serde_json::to_string(&old).unwrap()).unwrap();
+
+        let loaded = AppSettings::load_paths(&dir.join("SimpleStudio/settings.json"), &legacy);
+        assert_eq!(loaded.llama_threads, 6, "legacy settings file must be read");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_rejects_unusable_ports_and_threads() {
+        assert!(AppSettings::default().validate().is_ok());
+
+        let mut same_ports = AppSettings::default();
+        same_ports.llama_port = same_ports.server_port;
+        assert!(same_ports.validate().is_err(), "API and llama ports must differ");
+
+        let mut zero_server = AppSettings::default();
+        zero_server.server_port = 0;
+        assert!(zero_server.validate().is_err());
+
+        let mut zero_llama = AppSettings::default();
+        zero_llama.llama_port = 0;
+        assert!(zero_llama.validate().is_err());
+
+        let mut zero_threads = AppSettings::default();
+        zero_threads.llama_threads = 0;
+        assert!(zero_threads.validate().is_err());
+
+        let mut many_threads = AppSettings::default();
+        many_threads.llama_threads = 4096;
+        assert!(many_threads.validate().is_err());
+    }
+
+    #[test]
+    fn merge_rejects_invalid_values_and_keeps_old_ones() {
+        let mut settings = AppSettings::default();
+        settings.llama_threads = 8;
+
+        assert!(settings.merge(&serde_json::json!({ "llama_threads": 0 })).is_err());
+        assert_eq!(settings.llama_threads, 8, "failed merge must not mutate");
+    }
+}
