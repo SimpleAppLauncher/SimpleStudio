@@ -219,7 +219,9 @@ impl LlamaCppAdapter {
     /// Terminate the child (idempotent) and reap it.
     pub fn kill(&self) -> Result<()> {
         let mut guard = self.child.lock().unwrap_or_else(|err| err.into_inner());
+        let mut pid = None;
         if let Some(child) = guard.as_mut() {
+            pid = Some(child.id());
             if child
                 .try_wait()
                 .context("check llama-server status")?
@@ -230,7 +232,9 @@ impl LlamaCppAdapter {
             }
             guard.take();
         }
-        super::pidfile::remove();
+        if let Some(pid) = pid {
+            super::pidfile::remove_if(pid);
+        }
         crate::logs::push("app", "engine stopped");
         Ok(())
     }
@@ -488,7 +492,9 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
         // A real process runs: `ps` shows the fake backend command line.
         assert!(
-            poll_until(Duration::from_secs(5), || process_count(&script.display().to_string()) > 0),
+            poll_until(Duration::from_secs(5), || process_count(
+                &script.display().to_string()
+            ) > 0),
             "ps should show the fake backend process"
         );
 

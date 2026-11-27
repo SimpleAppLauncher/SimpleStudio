@@ -32,6 +32,17 @@ pub struct AppSettings {
     /// Model path the last successful llama start used; feeds auto-start.
     #[serde(default)]
     pub last_llama_model_path: Option<String>,
+    /// Python executable that has `mlx-lm` installed. When unset, the app
+    /// looks for `~/.simple-studio/mlx-venv/bin/python`.
+    #[serde(default)]
+    pub mlx_python_path: Option<String>,
+    /// Port the MLX server listens on (overridden by `SIMPLESTUDIO_MLX_PORT`).
+    pub mlx_port: u16,
+    /// Start the MLX backend automatically when the app launches.
+    pub auto_start_mlx: bool,
+    /// Model directory the last successful MLX start used; feeds auto-start.
+    #[serde(default)]
+    pub last_mlx_model_path: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -48,12 +59,28 @@ impl Default for AppSettings {
             llama_threads: 4,
             auto_start_llama: false,
             last_llama_model_path: None,
+            mlx_python_path: None,
+            mlx_port: 1246,
+            auto_start_mlx: false,
+            last_mlx_model_path: None,
         }
     }
 }
 
 fn home() -> Result<PathBuf> {
-    Ok(PathBuf::from(std::env::var("HOME").context("HOME is not set")?))
+    Ok(PathBuf::from(
+        std::env::var("HOME").context("HOME is not set")?,
+    ))
+}
+
+fn expand_home(value: &str, home: &Path) -> PathBuf {
+    if value == "~" {
+        return home.to_path_buf();
+    }
+    match value.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(value),
+    }
 }
 
 fn app_dir(home: &Path, name: &str) -> PathBuf {
@@ -70,7 +97,10 @@ impl AppSettings {
     }
 
     pub fn data_dir() -> Result<PathBuf> {
-        Ok(home()?.join("Library").join("Application Support").join(APP_DIR))
+        Ok(home()?
+            .join("Library")
+            .join("Application Support")
+            .join(APP_DIR))
     }
 
     fn path_in(home: &Path) -> PathBuf {
@@ -126,8 +156,20 @@ impl AppSettings {
             "llama_port must be between 1 and 65535"
         );
         ensure!(
+            (1..=65535).contains(&self.mlx_port),
+            "mlx_port must be between 1 and 65535"
+        );
+        ensure!(
             self.server_port != self.llama_port,
             "server_port and llama_port must differ"
+        );
+        ensure!(
+            self.server_port != self.mlx_port,
+            "server_port and mlx_port must differ"
+        );
+        ensure!(
+            self.llama_port != self.mlx_port,
+            "llama_port and mlx_port must differ"
         );
         ensure!(
             (1..=256).contains(&self.llama_threads),
@@ -154,6 +196,48 @@ impl AppSettings {
             .and_then(|value| value.trim().parse::<u16>().ok())
             .filter(|port| *port != 0)
             .unwrap_or(self.llama_port)
+    }
+
+    /// `SIMPLESTUDIO_MLX_PORT` wins when set and valid; otherwise the
+    /// configured `mlx_port` (default 1246) is used.
+    pub fn effective_mlx_port(&self) -> u16 {
+        std::env::var("SIMPLESTUDIO_MLX_PORT")
+            .ok()
+            .and_then(|value| value.trim().parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .unwrap_or(self.mlx_port)
+    }
+
+    /// Resolve the Python executable for the MLX backend.
+    ///
+    /// Order: `SIMPLESTUDIO_MLX_PYTHON`, the configured path, then the
+    /// conventional app-managed virtualenv. Only existing files are returned.
+    pub fn mlx_python(&self) -> Option<PathBuf> {
+        let home = home().ok()?;
+        self.mlx_python_in(&home)
+    }
+
+    fn mlx_python_in(&self, home: &Path) -> Option<PathBuf> {
+        let candidates = [
+            std::env::var("SIMPLESTUDIO_MLX_PYTHON").ok(),
+            self.mlx_python_path.clone(),
+        ];
+        for candidate in candidates.into_iter().flatten() {
+            let candidate = candidate.trim();
+            if candidate.is_empty() {
+                continue;
+            }
+            let path = expand_home(candidate, home);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        let default = home
+            .join(".simple-studio")
+            .join("mlx-venv")
+            .join("bin")
+            .join("python");
+        default.is_file().then_some(default)
     }
 
     /// Overlay a partial JSON object onto the current settings, leaving
@@ -259,7 +343,10 @@ mod tests {
 
         let mut same_ports = AppSettings::default();
         same_ports.llama_port = same_ports.server_port;
-        assert!(same_ports.validate().is_err(), "API and llama ports must differ");
+        assert!(
+            same_ports.validate().is_err(),
+            "API and llama ports must differ"
+        );
 
         let mut zero_server = AppSettings::default();
         zero_server.server_port = 0;
@@ -276,6 +363,41 @@ mod tests {
         let mut many_threads = AppSettings::default();
         many_threads.llama_threads = 4096;
         assert!(many_threads.validate().is_err());
+
+        let mut zero_mlx = AppSettings::default();
+        zero_mlx.mlx_port = 0;
+        assert!(zero_mlx.validate().is_err());
+
+        let mut mlx_collides = AppSettings::default();
+        mlx_collides.mlx_port = mlx_collides.llama_port;
+        assert!(
+            mlx_collides.validate().is_err(),
+            "llama and MLX ports must differ"
+        );
+    }
+
+    #[test]
+    fn mlx_python_prefers_configured_path_and_detects_the_managed_venv() {
+        let home =
+            std::env::temp_dir().join(format!("simplestudio-mlx-python-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let configured = home.join("custom-python");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(&configured, b"#!/bin/sh\n").unwrap();
+
+        let mut settings = AppSettings::default();
+        settings.mlx_python_path = Some("~/custom-python".to_string());
+        assert_eq!(settings.mlx_python_in(&home), Some(configured.clone()));
+
+        // Missing configured path falls back to the conventional venv.
+        settings.mlx_python_path = Some("~/missing".to_string());
+        assert_eq!(settings.mlx_python_in(&home), None);
+        let managed = home.join(".simple-studio/mlx-venv/bin/python");
+        fs::create_dir_all(managed.parent().unwrap()).unwrap();
+        fs::write(&managed, b"#!/bin/sh\n").unwrap();
+        assert_eq!(settings.mlx_python_in(&home), Some(managed));
+
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -283,13 +405,16 @@ mod tests {
         let mut settings = AppSettings::default();
         settings.llama_threads = 8;
 
-        assert!(settings.merge(&serde_json::json!({ "llama_threads": 0 })).is_err());
+        assert!(settings
+            .merge(&serde_json::json!({ "llama_threads": 0 }))
+            .is_err());
         assert_eq!(settings.llama_threads, 8, "failed merge must not mutate");
     }
 
     #[test]
     fn settings_are_written_privately_and_without_a_temporary_leftover() {
-        let dir = std::env::temp_dir().join(format!("simplestudio-settings-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("simplestudio-settings-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
@@ -297,7 +422,10 @@ mod tests {
         write_atomic(&path, "{\"theme\":\"dark\"}").unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"theme\":\"dark\"}");
-        assert!(!dir.join("settings.json.tmp").exists(), "temp file must be renamed");
+        assert!(
+            !dir.join("settings.json.tmp").exists(),
+            "temp file must be renamed"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

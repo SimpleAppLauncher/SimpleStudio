@@ -5,16 +5,10 @@
 //! lifecycle is exercised without loading a real model. The model path must
 //! still exist and be a runnable GGUF because `/api/models/load` validates it.
 
-use std::{
-    fs,
-    net::TcpListener,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    time::Duration,
-};
+use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 
-use simple_studio::{api, backend, logs, settings::AppSettings};
 use serde_json::json;
+use simple_studio::{api, backend, logs, settings::AppSettings};
 
 const MODEL_NAME: &str = "LFM3-1.7B-GGUF";
 const MODEL_PATH: &str =
@@ -59,7 +53,10 @@ fn free_port() -> u16 {
 }
 
 fn install_fake_engine() -> String {
-    let dir = std::env::temp_dir().join(format!("simplestudio-reliability-bin-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "simplestudio-reliability-bin-{}",
+        std::process::id()
+    ));
     fs::create_dir_all(&dir).unwrap();
     let script = dir.join("fake-llama.sh");
     fs::write(&script, FAKE_SERVER).unwrap();
@@ -159,10 +156,7 @@ async fn load_fails_when_port_is_owned_by_another_server() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let foreign = axum::Router::new().route(
-        "/health",
-        axum::routing::get(|| async { "ok" }),
-    );
+    let foreign = axum::Router::new().route("/health", axum::routing::get(|| async { "ok" }));
     tokio::spawn(async move {
         let _ = axum::serve(listener, foreign).await;
     });
@@ -200,7 +194,9 @@ async fn engine_output_is_captured_across_restart() {
     let script = install_fake_engine();
     configure(&script);
 
-    backend::manager::start(MODEL_PATH).await.expect("start engine");
+    backend::manager::start(MODEL_PATH)
+        .await
+        .expect("start engine");
     let first = logs::tail(800)
         .iter()
         .filter(|line| line.line.contains("fake-engine-up"))
@@ -208,7 +204,9 @@ async fn engine_output_is_captured_across_restart() {
     assert!(first >= 1, "child stdout captured: {:?}", logs::tail(5));
 
     backend::manager::stop("llama").expect("stop engine");
-    backend::manager::start(MODEL_PATH).await.expect("restart engine");
+    backend::manager::start(MODEL_PATH)
+        .await
+        .expect("restart engine");
     let second = logs::tail(800)
         .iter()
         .filter(|line| line.line.contains("fake-engine-up"))

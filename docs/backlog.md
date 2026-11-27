@@ -6,14 +6,18 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
 
 ## Current verified state (2026-11-27)
 
-- Rust suite: 40 library tests + 26 integration tests, all passing.
-- Frontend: app tests and Markdown XSS tests pass; contract script run at session end.
+- Rust suite: 48 library tests + 26 integration tests, all passing.
+- Frontend: 17 app/Markdown tests pass; contract script run at session end.
 - llama.cpp GGUF chat works with LFM3-1.7B and LFM3-Omni-2B. Inkling is unsupported by
   the pinned b12359 build (`inkling2_loop`) and must not be loaded.
-- MLX models are discovered but not runnable yet.
+- MLX chat works with `gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit` through the real
+  `mlx_lm server`: load, streamed chat, reasoning display, unload, force-quit orphan
+  reaping. The 27B Ternary Bonsai model is detected as runnable but has not been run;
+  Inkling MLX is rejected (`inkling2_loop`).
 - Chats persist in the webview's `localStorage`; images are not persisted and the image
   button is hidden.
 - API binds loopback only; no auth token yet.
+- The UI is still the plain functional shell; a visual redesign is deliberately pinned.
 
 ## Done this session (top 5 foundation)
 
@@ -26,6 +30,8 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
 | Privacy + legal baseline docs | DONE (draft) | `PRIVACY.md`; `docs/legal-baseline.md`; placeholders remain |
 | Markdown XSS fix | DONE | `frontend/markdown.js` + `frontend/markdown_test.mjs` |
 | Settings 0600 + atomic write | DONE | `write_atomic` in `src/settings.rs` |
+| MLX backend | DONE | `src/backend/mlx.rs`; real Gemma 4 12B load/chat/unload/orphan test |
+| Critical `.gitignore` | DONE | secrets, signing, local data, models, venvs ignored |
 
 ## Must do later — pinned
 
@@ -52,7 +58,9 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
 
 ### Core v0.1 features still open
 
-- [ ] MLX backend for the 3 on-disk MLX models.
+- [ ] MLX follow-ups: pass a restricted `--allowed-origins` (mlx-lm defaults to `*`),
+      run the 27B Ternary Bonsai model, and add an MLX auto-start checkbox to the UI.
+- [ ] UI visual redesign (user: current UI is "horendous"; fix later, do not forget).
 - [ ] `niko1221/strata` backend — immediately after MLX, before additional GGUF work,
       Ollama, vLLM, HF store, etc. Not yet verified: format, binary/package, license,
       platform, architecture. Check before implementing.
@@ -91,7 +99,7 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
 
 1. Existing GGUF/llama.cpp baseline (already built; cannot be un-ordered).
 2. Core reliability and security hardening.
-3. MLX.
+3. MLX (DONE for GGUF-style text chat; follow-ups above).
 4. `niko1221/strata`.
 5. Additional GGUF work.
 6. Optional efficient Memory layer.

@@ -14,8 +14,8 @@ use std::{
 
 use anyhow::{bail, Context, Result};
 use futures_util::StreamExt;
-use simple_studio::{api, backend, settings::AppSettings};
 use serde_json::{json, Value};
+use simple_studio::{api, backend, settings::AppSettings};
 
 /// Keep tests from touching the user's real settings file.
 fn isolate_home() {
@@ -29,7 +29,9 @@ fn manifest_dir() -> PathBuf {
 }
 
 fn inventory() -> Result<Value> {
-    let path = manifest_dir().join("artifacts").join("models-inventory.json");
+    let path = manifest_dir()
+        .join("artifacts")
+        .join("models-inventory.json");
     let text = fs::read_to_string(&path).context("read models-inventory.json")?;
     serde_json::from_str(&text).context("parse models-inventory.json")
 }
@@ -95,8 +97,7 @@ fn small_gguf() -> Result<PathBuf> {
             best = Some((size, path));
         }
     }
-    best.map(|(_, path)| path)
-        .context("no gguf model on disk")
+    best.map(|(_, path)| path).context("no gguf model on disk")
 }
 
 fn free_port() -> u16 {

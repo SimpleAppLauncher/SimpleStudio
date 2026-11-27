@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::{fs, path::PathBuf};
 
 use crate::backend::{self, manager};
+use crate::settings::AppSettings;
 
 /// llama.cpp release the app fetches and tests against.
 pub const LLAMA_BUILD: &str = "b12359";
@@ -20,28 +21,178 @@ pub const LLAMA_BUILD: &str = "b12359";
 /// `docs/llama-arch-support.md`. Non-chat entries (`clip`, `t5encoder`, ...)
 /// are harmless here: only GGUF files that report them could match.
 pub const SUPPORTED_ARCHS: &[&str] = &[
-    "clip", "llama", "llama4", "deci", "falcon", "grok", "gpt2", "gptj",
-    "gptneox", "mpt", "baichuan", "starcoder", "refact", "bert", "modern-bert", "nomic-bert",
-    "nomic-bert-moe", "neo-bert", "jina-bert-v2", "jina-bert-v3", "eurobert", "bloom", "stablelm", "qwen",
-    "qwen2", "qwen2moe", "qwen2vl", "sensenova_u1", "qwen3", "flint", "qwen3moe", "clover_moe",
-    "qwen3next", "qwen3vl", "qwen3vlmoe", "qwen35", "qwen35moe", "clef", "vllm-decision2", "qwen4exp",
-    "phi2", "phi3", "phimoe", "plamo", "plamo2", "plamo3", "codeshell", "orion",
-    "internlm2", "minicpm", "minicpm3", "gemma", "gemma2", "gemma3", "gemma3n", "gemma4",
-    "gemma4-assistant", "gemma-embedding", "gemma-embedding2", "starcoder2", "mamba", "mamba2", "maple", "jamba",
-    "falcon-h1", "xverse", "command-r", "cohere2", "cohere2moe", "dbrx", "olmo", "olmo2",
-    "olmoe", "muse-glimmer", "muse-spark", "openelm", "arctic", "deepseek", "deepseek2", "deepseek2-ocr",
-    "deepseek32", "deepseek4", "deepseek41", "xing4_0", "chatglm", "glm4", "glm4moe", "glm-dsa",
-    "bitnet", "t5", "t5encoder", "jais", "jais2", "nemotron", "nemotron_h", "nemotron_h_moe",
-    "metis16", "exaone", "exaone4", "exaone-moe", "rwkv6", "rwkv6qwen2", "rwkv7", "arwkv7",
-    "granite", "granitemoe", "granitehybrid", "graniteswitch", "granite_swa", "chameleon", "wavtokenizer-dec", "plm",
-    "bailingmoe", "bailingmoe2", "bailingmoe3", "dots1", "dots3note", "arcee", "afmoe", "laguna",
-    "ernie4_5", "ernie4_5-moe", "hunyuan-moe", "hunyuan-dense", "hunyuan_vl", "hy_v3", "hy_v4", "smollm3",
-    "gpt-oss", "lfm2", "lfm2moe", "lfm3", "dream", "smallthinker", "llada", "llada-moe",
-    "seed_oss", "grovemoe", "apertus", "minimax-01", "hrm_text", "limite", "minimax-m2", "minimax-m3",
-    "cogvlm", "rnd1", "pangu-embedded", "mistral3", "eagle3", "dflash", "mistral4", "mistral-large4",
-    "paddleocr", "mimo2", "step35", "spark2_5", "llama-embed", "maincoder", "maion-coder", "kimi-linear",
-    "kimi-k3", "kimi-k31", "glm5-next", "talkie", "mellum", "nanbeige", "qwen3tts", "pockettts",
-    "k2-horizon", "beam", "kolibri1", "ricursive",
+    "clip",
+    "llama",
+    "llama4",
+    "deci",
+    "falcon",
+    "grok",
+    "gpt2",
+    "gptj",
+    "gptneox",
+    "mpt",
+    "baichuan",
+    "starcoder",
+    "refact",
+    "bert",
+    "modern-bert",
+    "nomic-bert",
+    "nomic-bert-moe",
+    "neo-bert",
+    "jina-bert-v2",
+    "jina-bert-v3",
+    "eurobert",
+    "bloom",
+    "stablelm",
+    "qwen",
+    "qwen2",
+    "qwen2moe",
+    "qwen2vl",
+    "sensenova_u1",
+    "qwen3",
+    "flint",
+    "qwen3moe",
+    "clover_moe",
+    "qwen3next",
+    "qwen3vl",
+    "qwen3vlmoe",
+    "qwen35",
+    "qwen35moe",
+    "clef",
+    "vllm-decision2",
+    "qwen4exp",
+    "phi2",
+    "phi3",
+    "phimoe",
+    "plamo",
+    "plamo2",
+    "plamo3",
+    "codeshell",
+    "orion",
+    "internlm2",
+    "minicpm",
+    "minicpm3",
+    "gemma",
+    "gemma2",
+    "gemma3",
+    "gemma3n",
+    "gemma4",
+    "gemma4-assistant",
+    "gemma-embedding",
+    "gemma-embedding2",
+    "starcoder2",
+    "mamba",
+    "mamba2",
+    "maple",
+    "jamba",
+    "falcon-h1",
+    "xverse",
+    "command-r",
+    "cohere2",
+    "cohere2moe",
+    "dbrx",
+    "olmo",
+    "olmo2",
+    "olmoe",
+    "muse-glimmer",
+    "muse-spark",
+    "openelm",
+    "arctic",
+    "deepseek",
+    "deepseek2",
+    "deepseek2-ocr",
+    "deepseek32",
+    "deepseek4",
+    "deepseek41",
+    "xing4_0",
+    "chatglm",
+    "glm4",
+    "glm4moe",
+    "glm-dsa",
+    "bitnet",
+    "t5",
+    "t5encoder",
+    "jais",
+    "jais2",
+    "nemotron",
+    "nemotron_h",
+    "nemotron_h_moe",
+    "metis16",
+    "exaone",
+    "exaone4",
+    "exaone-moe",
+    "rwkv6",
+    "rwkv6qwen2",
+    "rwkv7",
+    "arwkv7",
+    "granite",
+    "granitemoe",
+    "granitehybrid",
+    "graniteswitch",
+    "granite_swa",
+    "chameleon",
+    "wavtokenizer-dec",
+    "plm",
+    "bailingmoe",
+    "bailingmoe2",
+    "bailingmoe3",
+    "dots1",
+    "dots3note",
+    "arcee",
+    "afmoe",
+    "laguna",
+    "ernie4_5",
+    "ernie4_5-moe",
+    "hunyuan-moe",
+    "hunyuan-dense",
+    "hunyuan_vl",
+    "hy_v3",
+    "hy_v4",
+    "smollm3",
+    "gpt-oss",
+    "lfm2",
+    "lfm2moe",
+    "lfm3",
+    "dream",
+    "smallthinker",
+    "llada",
+    "llada-moe",
+    "seed_oss",
+    "grovemoe",
+    "apertus",
+    "minimax-01",
+    "hrm_text",
+    "limite",
+    "minimax-m2",
+    "minimax-m3",
+    "cogvlm",
+    "rnd1",
+    "pangu-embedded",
+    "mistral3",
+    "eagle3",
+    "dflash",
+    "mistral4",
+    "mistral-large4",
+    "paddleocr",
+    "mimo2",
+    "step35",
+    "spark2_5",
+    "llama-embed",
+    "maincoder",
+    "maion-coder",
+    "kimi-linear",
+    "kimi-k3",
+    "kimi-k31",
+    "glm5-next",
+    "talkie",
+    "mellum",
+    "nanbeige",
+    "qwen3tts",
+    "pockettts",
+    "k2-horizon",
+    "beam",
+    "kolibri1",
+    "ricursive",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +214,8 @@ pub struct ModelView {
 #[derive(Debug, Clone, Serialize)]
 pub struct LoadedModel {
     pub name: String,
+    /// Engine that owns the process: `llama` or `mlx`.
+    pub engine: String,
     pub model_path: String,
     pub port: u16,
     pub started_at: String,
@@ -84,10 +237,7 @@ pub fn read_inventory() -> Value {
 /// Pick the main weights file out of a GGUF directory: the first file that is
 /// neither a vision projector (`mmproj-*`) nor a `clip` architecture.
 fn weights_file(model: &Value) -> Option<String> {
-    let files = model
-        .get("metadata")?
-        .get("files")?
-        .as_array()?;
+    let files = model.get("metadata")?.get("files")?.as_array()?;
     let dir = model.get("path")?.as_str()?;
     let chosen = files.iter().find(|file| {
         let name = file.get("file").and_then(Value::as_str).unwrap_or("");
@@ -101,12 +251,45 @@ fn weights_file(model: &Value) -> Option<String> {
     Some(PathBuf::from(dir).join(file).display().to_string())
 }
 
-fn runnability(format: &str, arch: Option<&str>, weights: Option<&str>) -> (bool, String) {
+/// MLX architectures the pinned `mlx-lm` release cannot load. Keep this list
+/// small and evidence-based: unknown architectures are attempted by the
+/// server, whose error is surfaced to the user.
+pub const MLX_UNSUPPORTED_ARCHS: &[&str] = &["inkling2_loop"];
+
+fn runnability(
+    format: &str,
+    arch: Option<&str>,
+    weights: Option<&str>,
+    mlx_available: bool,
+) -> (bool, String) {
+    if format == "mlx" {
+        if weights.is_none() {
+            return (false, "No model directory found".to_string());
+        }
+        if let Some(arch) = arch {
+            if MLX_UNSUPPORTED_ARCHS.contains(&arch) {
+                return (
+                    false,
+                    format!("mlx-lm does not support the '{arch}' architecture"),
+                );
+            }
+        }
+        if !mlx_available {
+            return (
+                false,
+                "MLX Python environment not found. Set mlx_python_path in Settings.".to_string(),
+            );
+        }
+        return (true, String::new());
+    }
     if format != "gguf" {
-        return (false, "MLX backend lands in a later session".to_string());
+        return (false, format!("Unsupported model format: {format}"));
     }
     if weights.is_none() {
-        return (false, "No weights file found in the model directory".to_string());
+        return (
+            false,
+            "No weights file found in the model directory".to_string(),
+        );
     }
     match arch {
         Some(arch) if SUPPORTED_ARCHS.contains(&arch) => (true, String::new()),
@@ -114,7 +297,10 @@ fn runnability(format: &str, arch: Option<&str>, weights: Option<&str>) -> (bool
             false,
             format!("llama.cpp {LLAMA_BUILD} does not support the '{arch}' architecture"),
         ),
-        None => (false, "GGUF header did not report an architecture".to_string()),
+        None => (
+            false,
+            "GGUF header did not report an architecture".to_string(),
+        ),
     }
 }
 
@@ -122,16 +308,22 @@ fn runnability(format: &str, arch: Option<&str>, weights: Option<&str>) -> (bool
 pub fn model_views() -> Vec<ModelView> {
     let inventory = read_inventory();
     let loaded = loaded_model();
+    let mlx_available = AppSettings::load().mlx_python().is_some();
     let mut views: Vec<ModelView> = inventory
         .get("models")
         .and_then(Value::as_array)
-        .map(|models| models.iter().map(view_from).collect())
+        .map(|models| {
+            models
+                .iter()
+                .map(|model| view_from(model, mlx_available))
+                .collect()
+        })
         .unwrap_or_default();
 
     for view in &mut views {
-        view.loaded = loaded
-            .as_ref()
-            .is_some_and(|current| current.model_path == view.weights_path.clone().unwrap_or_default());
+        view.loaded = loaded.as_ref().is_some_and(|current| {
+            current.model_path == view.weights_path.clone().unwrap_or_default()
+        });
     }
 
     views.sort_by_key(|view| {
@@ -141,23 +333,35 @@ pub fn model_views() -> Vec<ModelView> {
     views
 }
 
-fn view_from(model: &Value) -> ModelView {
+fn view_from(model: &Value, mlx_available: bool) -> ModelView {
     let format = model
         .get("format")
         .and_then(Value::as_str)
         .unwrap_or("unknown")
         .to_string();
-    let arch = model
-        .get("metadata")
+    let metadata = model.get("metadata");
+    let arch = metadata
         .and_then(|meta| meta.get("architecture"))
+        .or_else(|| {
+            metadata
+                .and_then(|meta| meta.get("config"))
+                .and_then(|config| config.get("model_type"))
+        })
         .and_then(Value::as_str)
         .map(str::to_string);
-    let weights = if format == "gguf" {
-        weights_file(model)
-    } else {
-        None
+    let path = model
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let weights = match format.as_str() {
+        "gguf" => weights_file(model),
+        // MLX servers receive the directory containing config/tokenizer/weights.
+        "mlx" if !path.is_empty() => Some(path.clone()),
+        _ => None,
     };
-    let (runnable, reason) = runnability(&format, arch.as_deref(), weights.as_deref());
+    let (runnable, reason) =
+        runnability(&format, arch.as_deref(), weights.as_deref(), mlx_available);
 
     ModelView {
         name: model
@@ -165,11 +369,7 @@ fn view_from(model: &Value) -> ModelView {
             .and_then(Value::as_str)
             .unwrap_or("unnamed")
             .to_string(),
-        path: model
-            .get("path")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        path,
         size: model.get("size").and_then(Value::as_u64).unwrap_or(0),
         size_human: model
             .get("size_human")
@@ -188,11 +388,12 @@ fn view_from(model: &Value) -> ModelView {
 /// The live backend, if the manager tracks one and its process is alive.
 pub fn loaded_model() -> Option<LoadedModel> {
     let backend = manager::list().into_iter().last()?;
-    let alive = backend::current_llama().is_some_and(|adapter| adapter.is_alive());
+    let alive = backend::current_engine().is_some_and(|adapter| adapter.is_alive());
     if !alive {
         return None;
     }
-    let name = model_views_without_loaded()
+    let mlx_available = AppSettings::load().mlx_python().is_some();
+    let name = model_views_without_loaded(mlx_available)
         .into_iter()
         .find(|view| view.weights_path.as_deref() == Some(backend.model_path.as_str()))
         .map(|view| view.name)
@@ -204,21 +405,26 @@ pub fn loaded_model() -> Option<LoadedModel> {
         });
     Some(LoadedModel {
         name,
+        engine: backend.name,
         model_path: backend.model_path,
         port: backend.port,
-        started_at: chrono::DateTime::<chrono::Utc>::from(backend.started_at)
-            .to_rfc3339(),
+        started_at: chrono::DateTime::<chrono::Utc>::from(backend.started_at).to_rfc3339(),
     })
 }
 
 /// Inventory views without consulting process state (avoids recursion from
 /// `loaded_model`, which only needs the weights-path index).
-fn model_views_without_loaded() -> Vec<ModelView> {
+fn model_views_without_loaded(mlx_available: bool) -> Vec<ModelView> {
     let inventory = read_inventory();
     inventory
         .get("models")
         .and_then(Value::as_array)
-        .map(|models| models.iter().map(view_from).collect())
+        .map(|models| {
+            models
+                .iter()
+                .map(|model| view_from(model, mlx_available))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -238,16 +444,46 @@ mod tests {
 
     #[test]
     fn runnability_uses_the_pinned_architecture_list() {
-        assert!(runnability("gguf", Some("lfm3"), Some("/models/x.gguf")).0);
-        assert!(runnability("gguf", Some("qwen3"), Some("/models/x.gguf")).0);
+        assert!(runnability("gguf", Some("lfm3"), Some("/models/x.gguf"), false).0);
+        assert!(runnability("gguf", Some("qwen3"), Some("/models/x.gguf"), false).0);
 
-        let (ok, reason) = runnability("gguf", Some("inkling2_loop"), Some("/models/x.gguf"));
+        let (ok, reason) =
+            runnability("gguf", Some("inkling2_loop"), Some("/models/x.gguf"), false);
         assert!(!ok);
         assert!(reason.contains("inkling2_loop"), "{reason}");
 
-        assert!(!runnability("mlx", None, None).0);
-        assert!(!runnability("gguf", Some("lfm3"), None).0, "no weights means no load");
-        assert!(!runnability("gguf", None, Some("/models/x.gguf")).0);
+        assert!(
+            !runnability("gguf", Some("lfm3"), None, false).0,
+            "no weights means no load"
+        );
+        assert!(!runnability("gguf", None, Some("/models/x.gguf"), false).0);
+        assert!(!runnability("safetensors", None, Some("/models/x"), true).0);
+    }
+
+    #[test]
+    fn mlx_runnability_requires_a_python_environment_and_known_architecture() {
+        assert!(
+            runnability("mlx", Some("gemma4_unified"), Some("/models/mlx-dir"), true).0,
+            "a discovered MLX model runs when the Python environment exists"
+        );
+
+        let (ok, reason) = runnability(
+            "mlx",
+            Some("gemma4_unified"),
+            Some("/models/mlx-dir"),
+            false,
+        );
+        assert!(!ok);
+        assert!(reason.contains("mlx_python_path"), "{reason}");
+
+        let (ok, reason) = runnability("mlx", Some("inkling2_loop"), Some("/models/mlx-dir"), true);
+        assert!(!ok);
+        assert!(reason.contains("inkling2_loop"), "{reason}");
+
+        assert!(
+            !runnability("mlx", None, None, true).0,
+            "a model needs a directory"
+        );
     }
 
     #[test]

@@ -189,3 +189,53 @@ Known:
 - CSP has not been validated in a real Tauri build.
 - MLX and `niko1221/strata` are not implemented. Inkling remains unsupported.
 - See `docs/backlog.md` for everything deliberately deferred.
+
+## S5 — 2026-11-27 (MLX)
+
+Done:
+- `src/backend/mlx.rs`: MLX adapter using `python -m mlx_lm server --model <dir>
+  --host 127.0.0.1 --port <port>`. Health polling (180 s), piped stdout/stderr into
+  the logs drawer, PID file, port preflight, child-liveness checks.
+- Generic `EngineAdapter` in `src/backend/mod.rs`; one engine slot for llama.cpp or
+  MLX. `manager` can start/stop/restart either format; `/api/backends` reports the live
+  one.
+- Settings: `mlx_python_path`, `mlx_port` (default 1246), `auto_start_mlx`,
+  `last_mlx_model_path`; port-collision validation; venv resolution with
+  `SIMPLESTUDIO_MLX_PYTHON` override.
+- Model inventory: MLX models get runnability checks (weights dir, Python env,
+  unsupported `inkling2_loop`). `LoadedModel` includes `engine`.
+- UI: settings fields for MLX Python/port; MLX reasoning deltas (`delta.reasoning`)
+  are shown like `reasoning_content`.
+- `.gitignore` expanded for secrets, signing material, local data, model weights and
+  Python venvs.
+- Real E2E with `gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit`: load (HTTP 200),
+  streamed chat through the app proxy, unload, force-quit leaves the MLX child alive,
+  relaunch reaps it. 27B Ternary Bonsai not run; Inkling not run.
+
+Bugs found by real E2E (all fixed):
+1. MLX received the UI display name in `model`, so mlx-lm tried to download a
+   nonexistent Hugging Face repo. The proxy now replaces `model` with the local model
+   directory. Test: `proxy_replaces_the_display_name_with_the_local_model_path`.
+2. MLX streams reasoning as `delta.reasoning`, not `reasoning_content`; the UI showed
+   nothing. Frontend now accepts both. Test: "MLX-style delta.reasoning is shown...".
+3. Stopping an engine left the dead adapter in the global slot; the next start replaced
+   it, and its `Drop` deleted the **new** PID file. `manager::stop` now takes the
+   engine slot before killing. Test asserts the slot is empty after stop.
+4. A venv Python re-execs the framework interpreter, so `ps` does not show the venv
+   path recorded at spawn. MLX PID records use the stable `mlx_lm` identity; reaper
+   test covers this. PID-file removal is also PID-guarded so a stale adapter cannot
+   delete a newer engine's file.
+
+Tests:
+- `cargo test`: 48 lib + 26 integration, 0 failures.
+- `node --test frontend/app_test.mjs frontend/markdown_test.mjs`: 17/17.
+- `tests/frontend_real.sh`: PASS.
+- Mutation checks (each failed its test, then restored): MLX model-field override,
+  `delta.reasoning` fallback, engine-slot release on stop, PID-guarded file removal.
+- Final commit: see `git log` for the MLX commit.
+
+Known:
+- MLX server defaults `--allowed-origins` to `*`; it binds loopback only, but this is
+  pinned in `docs/backlog.md`.
+- 27B Ternary Bonsai is marked runnable but unverified; Inkling remains unsupported.
+- UI visual redesign is still deferred by user request.

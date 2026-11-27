@@ -21,8 +21,8 @@ use std::{
 };
 
 use anyhow::{anyhow, bail, Context, Result};
-use simple_studio::{api, backend, settings::AppSettings};
 use serde_json::{json, Value};
+use simple_studio::{api, backend, settings::AppSettings};
 
 /// Keep tests from touching the user's real settings file.
 fn isolate_home() {
@@ -36,7 +36,9 @@ fn manifest_dir() -> PathBuf {
 }
 
 fn inventory() -> Result<Value> {
-    let path = manifest_dir().join("artifacts").join("models-inventory.json");
+    let path = manifest_dir()
+        .join("artifacts")
+        .join("models-inventory.json");
     let text = fs::read_to_string(&path).context("read models-inventory.json")?;
     serde_json::from_str(&text).context("parse models-inventory.json")
 }
@@ -64,7 +66,9 @@ fn llama_server_candidates() -> Vec<PathBuf> {
 }
 
 fn find_llama_server() -> Option<PathBuf> {
-    llama_server_candidates().into_iter().find(|path| path.exists())
+    llama_server_candidates()
+        .into_iter()
+        .find(|path| path.exists())
 }
 
 /// Snapshot of `settings.json` before the E2E runs (restored afterwards, so
@@ -100,7 +104,10 @@ fn main_gguf(entry: &Value) -> Result<PathBuf> {
             return;
         }
         let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-        if best.as_ref().map_or(true, |(best_size, _)| size > *best_size) {
+        if best
+            .as_ref()
+            .map_or(true, |(best_size, _)| size > *best_size)
+        {
             best = Some((size, path));
         }
     };
@@ -108,8 +115,8 @@ fn main_gguf(entry: &Value) -> Result<PathBuf> {
     if root.is_file() {
         consider(root.clone());
     } else {
-        let dir_entries = fs::read_dir(&root)
-            .with_context(|| format!("read model dir {}", root.display()))?;
+        let dir_entries =
+            fs::read_dir(&root).with_context(|| format!("read model dir {}", root.display()))?;
         for dir_entry in dir_entries.flatten() {
             let path = dir_entry.path();
             if path.is_file() {

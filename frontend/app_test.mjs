@@ -21,7 +21,7 @@ function loadAppJs(options = {}) {
   const document = makeDocument(path.join(here, "index.html"));
   const fetchCalls = [];
   const loaded = "loaded" in options ? options.loaded : LOADED;
-  const fetchImpl = makeFetch(fetchCalls, loaded);
+  const fetchImpl = makeFetch(fetchCalls, loaded, options.chat);
   const sandbox = {
     document,
     localStorage: makeLocalStorage(),
@@ -145,7 +145,7 @@ function makeLocalStorage() {
 // Fetch stub: records every call and returns canned responses.
 const LOADED = { name: "model-a", model_path: "/tmp/a.gguf", port: 1245 };
 
-function makeFetch(calls, loaded = LOADED) {
+function makeFetch(calls, loaded = LOADED, chat) {
   return async (url, options = {}) => {
     calls.push({ url: String(url), options });
     if (String(url).endsWith("/api/models")) {
@@ -171,6 +171,8 @@ function makeFetch(calls, loaded = LOADED) {
         llama_server_path: "/opt/llama-server",
         llama_port: 1245,
         llama_threads: 4,
+        mlx_python_path: "/opt/mlx-venv/bin/python",
+        mlx_port: 1246,
         server_port: 1234,
         auto_start_llama: false,
       });
@@ -178,11 +180,21 @@ function makeFetch(calls, loaded = LOADED) {
     if (String(url).endsWith("/v1/chat/completions")) {
       // A small SSE stream that the real consumeStream parses.
       const encoder = new TextEncoder();
-      const chunks = [
-        'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n',
-        'data: {"choices":[{"delta":{"content":"lo!"}}],"usage":{"completion_tokens":2}}\n\n',
-        "data: [DONE]\n\n",
-      ];
+      const chunks = chat
+        ? [
+            ...(chat.reasoning || []).map(
+              (r) => `data: ${JSON.stringify({ choices: [{ delta: { reasoning: r } }] })}\n\n`
+            ),
+            ...(chat.content || []).map(
+              (c) => `data: ${JSON.stringify({ choices: [{ delta: { content: c } }] })}\n\n`
+            ),
+            "data: [DONE]\n\n",
+          ]
+        : [
+            'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"lo!"}}],"usage":{"completion_tokens":2}}\n\n',
+            "data: [DONE]\n\n",
+          ];
       let i = 0;
       const reader = {
         async read() {
@@ -255,6 +267,8 @@ test("settings dialog loads real values from /api/settings", async () => {
   assert.equal(document.getElementById("set-llama-path").value, "/opt/llama-server");
   assert.equal(String(document.getElementById("set-llama-port").value), "1245");
   assert.equal(String(document.getElementById("set-threads").value), "4");
+  assert.equal(document.getElementById("set-mlx-python").value, "/opt/mlx-venv/bin/python");
+  assert.equal(String(document.getElementById("set-mlx-port").value), "1246");
 });
 
 test("logs drawer shows captured engine output", async () => {
@@ -288,6 +302,39 @@ test("send() posts to /v1/chat/completions and appends the streamed assistant me
   const content = assistant.querySelector();
   assert.ok(content, "assistant content element exists");
   assert.ok(content.innerHTML.includes("Hello"), `streamed content rendered, got: ${content.innerHTML}`);
+});
+
+test("MLX-style delta.reasoning is shown before the answer", async () => {
+  const { context, document } = loadAppJs({
+    chat: { reasoning: ["Thinking", "..."], content: ["Done"] },
+  });
+  await flush();
+  document.getElementById("message-input").value = "hi";
+  await context.window.__send();
+  await flush();
+  await flush();
+
+  const assistant = document
+    .getElementById("messages")
+    .children.find((m) => (m.className || "").includes("assistant"));
+  assert.ok(assistant, "assistant message rendered");
+  const findClass = (el, cls) => {
+    for (const child of el.children) {
+      if (child.className === cls) return child;
+      const nested = findClass(child, cls);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  const reasoning = findClass(assistant, "reasoning");
+  assert.ok(
+    reasoning,
+    `reasoning block rendered; children=${assistant.children.map((c) => c.className).join(",")}`
+  );
+  assert.equal(reasoning.hidden, false);
+  assert.ok(reasoning.textContent.includes("Thinking"), `reasoning shown: ${reasoning.textContent}`);
+  const content = assistant.querySelector();
+  assert.ok(content.innerHTML.includes("Done"), `answer shown: ${content.innerHTML}`);
 });
 
 test("theme select persists the theme to localStorage", () => {

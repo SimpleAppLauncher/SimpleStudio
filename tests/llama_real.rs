@@ -15,7 +15,8 @@ fn free_port() -> u16 {
 
 fn healthy_gguf() -> String {
     let mut settings = AppSettings::default();
-    settings.llama_server_path = Some("/Users/giathinh/.lmstudio/llama/llama-b12359/llama-server".to_string());
+    settings.llama_server_path =
+        Some("/Users/giathinh/.lmstudio/llama/llama-b12359/llama-server".to_string());
     settings
         .llama_server_path
         .as_ref()
@@ -29,7 +30,16 @@ async fn adapter_spawns_and_serves_real_gguf() {
     // args contract is part of the adapter contract.
     assert_eq!(
         build_args("/m/x.gguf", 1234, 4),
-        vec!["--model", "/m/x.gguf", "--host", "127.0.0.1", "--port", "1234", "--threads", "4"]
+        vec![
+            "--model",
+            "/m/x.gguf",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "1234",
+            "--threads",
+            "4"
+        ]
     );
 
     let binary = healthy_gguf();

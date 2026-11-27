@@ -78,7 +78,10 @@ pub fn init_file_logging(dir: PathBuf) -> std::io::Result<()> {
     let path = dir.join(LOG_FILE_NAME);
     // Open in append mode to surface errors and create the file; appends
     // reopen per write so rotation can safely rename the active file.
-    std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
     let _ = cell.set(Mutex::new(FileSink { path }));
     Ok(())
 }
@@ -87,7 +90,10 @@ pub fn init_file_logging(dir: PathBuf) -> std::io::Result<()> {
 /// Serialized by the caller; failures are returned, never panic.
 fn append_and_rotate(path: &Path, bytes: &[u8], max_bytes: u64) -> std::io::Result<()> {
     {
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
         file.write_all(bytes)?;
     } // close before any rename
     rotate_if_needed(path, max_bytes)?;
@@ -128,7 +134,10 @@ fn rotate(path: &Path) -> std::io::Result<()> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err),
     }
-    std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
     Ok(())
 }
 
@@ -192,7 +201,10 @@ mod tests {
         }
         let lines = tail(CAPACITY + 100);
         assert_eq!(lines.len(), CAPACITY, "capacity is enforced");
-        assert_eq!(lines.last().unwrap().line, format!("line-{}", CAPACITY + 49));
+        assert_eq!(
+            lines.last().unwrap().line,
+            format!("line-{}", CAPACITY + 49)
+        );
         assert!(!lines.iter().any(|l| l.line == "line-0"), "oldest dropped");
         assert_eq!(tail(5).len(), 5);
     }

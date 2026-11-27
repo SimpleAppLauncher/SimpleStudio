@@ -128,7 +128,11 @@ async fn post_settings(Json(patch): Json<Value>) -> (StatusCode, Json<Value>) {
 
 async fn status() -> Json<Value> {
     let bound = bound_port();
-    let port = if bound != 0 { bound } else { AppSettings::load().effective_port() };
+    let port = if bound != 0 {
+        bound
+    } else {
+        AppSettings::load().effective_port()
+    };
     Json(json!({
         "ok": true,
         "port": port,
@@ -232,10 +236,16 @@ async fn load_model(Json(req): Json<LoadRequest>) -> Response {
         }
     };
 
-    match backend::manager::start(&weights).await {
-        Ok(_) => {            // Remember the choice so `auto_start_llama` can restore it.
+    match backend::manager::start_model(&view.format, &weights).await {
+        Ok(_) => {
+            // Remember the choice so the matching auto-start setting can
+            // restore it on launch.
             let mut settings = AppSettings::load();
-            settings.last_llama_model_path = Some(weights);
+            if view.format == "mlx" {
+                settings.last_mlx_model_path = Some(weights);
+            } else {
+                settings.last_llama_model_path = Some(weights);
+            }
             let _ = settings.save();
             (
                 StatusCode::OK,
@@ -266,9 +276,12 @@ async fn load_model(Json(req): Json<LoadRequest>) -> Response {
 
 /// Stop the tracked backend. Idempotent: unloading nothing is still success.
 async fn unload_model() -> Json<Value> {
-    let was_loaded = models::loaded_model().is_some();
-    if was_loaded {
-        if let Err(err) = backend::manager::stop("llama") {
+    let loaded = models::loaded_model();
+    let was_loaded = loaded.is_some();
+    if let Some(loaded) = loaded {
+        // The tracked backend name is the engine that actually owns the
+        // process (`llama` or `mlx`).
+        if let Err(err) = backend::manager::stop(&loaded.engine) {
             eprintln!("[api] unload failed: {err}");
         }
     }
@@ -321,7 +334,7 @@ async fn chat_completions(Json(body): Json<Value>) -> Response {
             .into_response();
     }
 
-    if let Some(response) = backend::try_llama_proxy(&body).await {
+    if let Some(response) = backend::try_proxy(&body).await {
         return response;
     }
 
@@ -329,7 +342,7 @@ async fn chat_completions(Json(body): Json<Value>) -> Response {
         StatusCode::CONFLICT,
         Json(json!({
             "error": {
-                "message": "No model is loaded. Load a GGUF model from the model menu.",
+                "message": "No model is loaded. Load a GGUF or MLX model from the model menu.",
                 "code": "no_model"
             }
         })),
@@ -362,7 +375,11 @@ mod tests {
     fn gguf_models_are_listed_before_mlx() {
         let views = models::model_views();
         let formats: Vec<&str> = views.iter().map(|view| view.format.as_str()).collect();
-        assert_eq!(formats.first(), Some(&"gguf"), "first model must be runnable: {formats:?}");
+        assert_eq!(
+            formats.first(),
+            Some(&"gguf"),
+            "first model must be runnable: {formats:?}"
+        );
         if let Some(first_mlx) = formats.iter().position(|f| *f == "mlx") {
             assert!(
                 formats[..first_mlx].iter().all(|f| *f == "gguf"),

@@ -1,8 +1,8 @@
 //! Verification for Phase 4–5 (axum API server): real HTTP round-trips.
 
+use serde_json::Value;
 use simple_studio::api::server::{router, start_background_server};
 use simple_studio::settings::AppSettings;
-use serde_json::Value;
 use std::net::TcpListener;
 
 /// Keep tests from touching the user's real settings file.
@@ -18,7 +18,11 @@ fn client() -> reqwest::Client {
 
 /// Start the API server on a free ephemeral port (tests run in parallel).
 fn start_on_free_port() -> (u16, AppSettings) {
-    let port = TcpListener::bind("127.0.0.1:0").expect("bind free port").local_addr().unwrap().port();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .expect("bind free port")
+        .local_addr()
+        .unwrap()
+        .port();
     let mut settings = AppSettings::load();
     settings.server_port = port;
     (start_background_server(&settings).expect("bind"), settings)
@@ -71,7 +75,11 @@ async fn cors_allows_tauri_webview_origin() {
         .send()
         .await
         .expect("preflight");
-    assert!(resp.status().is_success(), "preflight failed: {}", resp.status());
+    assert!(
+        resp.status().is_success(),
+        "preflight failed: {}",
+        resp.status()
+    );
     assert!(
         resp.headers().get("access-control-allow-methods").is_some(),
         "preflight must advertise allowed methods"
@@ -97,7 +105,10 @@ async fn falls_back_to_ephemeral_port_when_configured_port_is_busy() {
         .send()
         .await
         .expect("status on fallback port");
-    assert!(resp.status().is_success(), "fallback server must serve requests");
+    assert!(
+        resp.status().is_success(),
+        "fallback server must serve requests"
+    );
     drop(blocker);
 }
 
@@ -119,10 +130,17 @@ async fn settings_post_roundtrips_and_validates() {
     let body: Value = resp.json().await.expect("json body");
     assert_eq!(body["ok"], true);
 
-    let resp = client.get(format!("{base}/api/settings")).send().await.expect("GET /api/settings");
+    let resp = client
+        .get(format!("{base}/api/settings"))
+        .send()
+        .await
+        .expect("GET /api/settings");
     assert!(resp.status().is_success());
     let body: Value = resp.json().await.expect("settings json");
-    assert_eq!(body["theme"], "light-strict", "persisted settings readable via GET");
+    assert_eq!(
+        body["theme"], "light-strict",
+        "persisted settings readable via GET"
+    );
 
     // Restore the file to avoid affecting other runs.
     let mut original = AppSettings::load();
@@ -138,7 +156,11 @@ async fn api_server_serves_real_http_routes() {
     let client = client();
 
     // GET /api/models — the shipped inventory.
-    let resp = client.get(format!("{base}/api/models")).send().await.expect("GET /api/models");
+    let resp = client
+        .get(format!("{base}/api/models"))
+        .send()
+        .await
+        .expect("GET /api/models");
     assert!(resp.status().is_success());
     let body: Value = resp.json().await.expect("models JSON");
     assert!(
@@ -147,20 +169,32 @@ async fn api_server_serves_real_http_routes() {
     );
 
     // GET /api/status — ok + effective port.
-    let resp = client.get(format!("{base}/api/status")).send().await.expect("GET /api/status");
+    let resp = client
+        .get(format!("{base}/api/status"))
+        .send()
+        .await
+        .expect("GET /api/status");
     assert!(resp.status().is_success());
     let body: Value = resp.json().await.expect("status JSON");
     assert_eq!(body["ok"], true);
     assert!(body["port"].as_u64().is_some(), "port present in status");
 
     // GET /api/backends — manager list (may be empty).
-    let resp = client.get(format!("{base}/api/backends")).send().await.expect("GET /api/backends");
+    let resp = client
+        .get(format!("{base}/api/backends"))
+        .send()
+        .await
+        .expect("GET /api/backends");
     assert!(resp.status().is_success());
     let body: Value = resp.json().await.expect("backends JSON");
     assert!(body.is_array(), "backends is an array");
 
     // GET /v1/models — OpenAI-shaped list with non-empty data ids.
-    let resp = client.get(format!("{base}/v1/models")).send().await.expect("GET /v1/models");
+    let resp = client
+        .get(format!("{base}/v1/models"))
+        .send()
+        .await
+        .expect("GET /v1/models");
     assert!(resp.status().is_success());
     let body: Value = resp.json().await.expect("v1 models JSON");
     let data = body["data"].as_array().expect("data array");
@@ -177,7 +211,11 @@ async fn api_server_serves_real_http_routes() {
     assert_eq!(resp.status(), 400, "missing model should be 400");
 
     // Unknown route still returns a JSON 404.
-    let resp = client.get(format!("{base}/api/nope")).send().await.expect("GET unknown route");
+    let resp = client
+        .get(format!("{base}/api/nope"))
+        .send()
+        .await
+        .expect("GET unknown route");
     assert_eq!(resp.status(), 404);
 
     let _ = router(); // keep import referenced even if unused later

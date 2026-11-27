@@ -43,6 +43,23 @@ fn stop_llama() -> Result<(), String> {
     backend::manager::stop("llama").map_err(|err| err.to_string())
 }
 
+/// Spawn the MLX server for a model directory chosen by the UI.
+#[tauri::command]
+async fn start_mlx(model_path: String) -> Result<(), String> {
+    let mut settings = AppSettings::load();
+    backend::manager::start_mlx(&model_path)
+        .await
+        .map_err(|err| err.to_string())?;
+    settings.last_mlx_model_path = Some(model_path);
+    settings.save().map_err(|err| err.to_string())
+}
+
+/// Stop the tracked MLX server process.
+#[tauri::command]
+fn stop_mlx() -> Result<(), String> {
+    backend::manager::stop("mlx").map_err(|err| err.to_string())
+}
+
 fn main() {
     // Refuse a second copy before it can reap the first copy's engine or bind
     // another API port. The lock is held until this process exits.
@@ -64,7 +81,9 @@ fn main() {
             set_settings,
             server_status,
             start_llama,
-            stop_llama
+            stop_llama,
+            start_mlx,
+            stop_mlx
         ])
         .setup(|_app| {
             let settings = AppSettings::load();
@@ -80,7 +99,7 @@ fn main() {
             match backend::reap_orphans() {
                 Ok(Some(pid)) => {
                     logs::push("app", format!("reaped orphan engine pid={pid}"));
-                    println!("SimpleStudio reaped orphan llama-server pid {pid}");
+                    println!("SimpleStudio reaped orphan engine pid {pid}");
                 }
                 Ok(None) => {}
                 Err(err) => eprintln!("SimpleStudio orphan cleanup failed: {err}"),
@@ -96,6 +115,14 @@ fn main() {
                 tauri::async_runtime::spawn(async move {
                     if let Err(err) = backend::manager::start_from_settings(&settings).await {
                         eprintln!("SimpleStudio auto-start failed: {err}");
+                    }
+                });
+            }
+            if settings.auto_start_mlx {
+                let settings = settings.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = backend::manager::start_mlx_from_settings(&settings).await {
+                        eprintln!("SimpleStudio MLX auto-start failed: {err}");
                     }
                 });
             }

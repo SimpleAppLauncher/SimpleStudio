@@ -42,8 +42,16 @@ fn write_at(path: &Path, record: &PidRecord) -> Result<()> {
     Ok(())
 }
 
-pub fn remove() {
+/// Remove the PID file only when it still describes `pid`. A stale adapter
+/// dropping after a newer engine has written its file must not delete it.
+pub fn remove_if(pid: u32) {
     if let Ok(path) = path() {
+        remove_if_at(&path, pid);
+    }
+}
+
+fn remove_if_at(path: &Path, pid: u32) {
+    if read_at(path).is_some_and(|record| record.pid == pid) {
         let _ = fs::remove_file(path);
     }
 }
@@ -81,9 +89,7 @@ fn command_line(pid: u32) -> Option<String> {
 }
 
 fn signal(pid: u32, name: &str) {
-    let _ = Command::new("kill")
-        .args([name, &pid.to_string()])
-        .status();
+    let _ = Command::new("kill").args([name, &pid.to_string()]).status();
 }
 
 fn wait_dead(pid: u32, timeout: Duration) -> bool {
@@ -149,7 +155,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("simplestudio-pid-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("simplestudio-pid-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -283,6 +290,76 @@ mod tests {
     }
 
     #[test]
+    fn reaps_mlx_process_even_when_python_reexecs_another_path() {
+        let dir = temp_dir("mlx-reexec");
+        let model = dir.join("mlx-model");
+        fs::create_dir_all(&model).unwrap();
+
+        // A venv Python re-execs the framework interpreter, so `ps` does not
+        // show the venv path recorded at spawn time. `mlx_lm` is the stable
+        // identity.
+        let child = Command::new("python3")
+            .args([
+                "-c",
+                "import time; time.sleep(30)",
+                "-m",
+                "mlx_lm",
+                "server",
+                "--model",
+                model.to_str().unwrap(),
+                "--port",
+                "4567",
+            ])
+            .spawn()
+            .expect("spawn fake MLX engine");
+        let pid = child.id();
+        let pidfile = dir.join("llama.pid");
+        write_at(
+            &pidfile,
+            &PidRecord {
+                pid,
+                port: 4567,
+                binary: "mlx_lm".to_string(),
+                model_path: model.display().to_string(),
+                app_pid: 0,
+            },
+        )
+        .unwrap();
+
+        let reaped = reap_file(&pidfile).unwrap();
+        assert_eq!(reaped, Some(pid));
+        assert!(!process_alive(pid));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_if_keeps_a_newer_engines_pid_file() {
+        let dir = temp_dir("remove-if");
+        let pidfile = dir.join("llama.pid");
+        write_at(
+            &pidfile,
+            &PidRecord {
+                pid: 2222,
+                port: 4567,
+                binary: "/bin/llama".to_string(),
+                model_path: "/tmp/model".to_string(),
+                app_pid: 0,
+            },
+        )
+        .unwrap();
+
+        remove_if_at(&pidfile, 1111);
+        assert!(
+            pidfile.exists(),
+            "stale adapter must not delete a newer file"
+        );
+
+        remove_if_at(&pidfile, 2222);
+        assert!(!pidfile.exists(), "the owning adapter removes its file");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn removes_a_corrupt_pid_file_without_killing_anything() {
         let dir = temp_dir("corrupt");
         let pidfile = dir.join("llama.pid");
@@ -342,7 +419,10 @@ mod tests {
     #[test]
     fn leaves_unrelated_processes_alone() {
         let dir = temp_dir("nomatch");
-        let child = Command::new("sleep").arg("30").spawn().expect("spawn sleep");
+        let child = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
         let pid = child.id();
         let pidfile = dir.join("llama.pid");
         write_at(

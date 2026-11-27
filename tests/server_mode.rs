@@ -4,11 +4,18 @@
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-use simple_studio::{api::server::{bound_port, start_background_server}, settings::AppSettings};
+use simple_studio::{
+    api::server::{bound_port, start_background_server},
+    settings::AppSettings,
+};
 
 #[tokio::test]
 async fn server_mode_starts_and_answers_status() {
-    let port = TcpListener::bind("127.0.0.1:0").expect("free port").local_addr().unwrap().port();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .expect("free port")
+        .local_addr()
+        .unwrap()
+        .port();
     let mut settings = AppSettings::load();
     settings.server_port = port;
     let bound = start_background_server(&settings).expect("start_background_server");
@@ -38,6 +45,10 @@ async fn server_mode_starts_and_answers_status() {
     assert_eq!(body["port"], settings.effective_port() as u64);
 
     // Other routes should also be up (models inventory non-empty).
-    let resp = client.get(format!("http://127.0.0.1:{port}/api/models")).send().await.expect("GET /api/models");
+    let resp = client
+        .get(format!("http://127.0.0.1:{port}/api/models"))
+        .send()
+        .await
+        .expect("GET /api/models");
     assert!(resp.status().is_success());
 }

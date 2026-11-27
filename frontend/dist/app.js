@@ -49,6 +49,8 @@
   const setLlamaPath = $("set-llama-path");
   const setLlamaPort = $("set-llama-port");
   const setThreads = $("set-threads");
+  const setMlxPython = $("set-mlx-python");
+  const setMlxPort = $("set-mlx-port");
   const setServerPort = $("set-server-port");
   const setAutostart = $("set-autostart");
   const logsBtn = $("logs-btn");
@@ -263,7 +265,7 @@
             onChunk(
               (delta && delta.content) || "",
               evt.usage,
-              (delta && delta.reasoning_content) || ""
+              (delta && (delta.reasoning_content || delta.reasoning)) || ""
             );
           } catch (_) {
             // Ignore malformed / non-JSON events.
@@ -582,6 +584,8 @@
       setLlamaPath.value = current.llama_server_path || "";
       setLlamaPort.value = current.llama_port;
       setThreads.value = current.llama_threads;
+      setMlxPython.value = current.mlx_python_path || "";
+      setMlxPort.value = current.mlx_port;
       setServerPort.value = current.server_port;
       setAutostart.checked = !!current.auto_start_llama;
       settingsDialog.dataset.originalServerPort = String(current.server_port);
@@ -598,6 +602,8 @@
       llama_server_path: setLlamaPath.value.trim() || null,
       llama_port: Number(setLlamaPort.value),
       llama_threads: Number(setThreads.value),
+      mlx_python_path: setMlxPython.value.trim() || null,
+      mlx_port: Number(setMlxPort.value),
       server_port: Number(setServerPort.value),
       auto_start_llama: setAutostart.checked,
     };

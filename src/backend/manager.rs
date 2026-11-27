@@ -13,7 +13,9 @@ use serde::Serialize;
 
 use crate::settings::AppSettings;
 
-use super::{current_llama, llama, shutdown as shutdown_llama, BackendInfo, BackendState};
+use super::{
+    current_engine, llama, mlx, shutdown as shutdown_engine, take_engine, BackendInfo, BackendState,
+};
 
 /// A backend the manager has started and still tracks.
 #[derive(Debug, Clone, Serialize)]
@@ -34,51 +36,91 @@ impl ProcessManager {
         Self::default()
     }
 
-    /// True when a globally tracked llama backend is alive.
+    /// True when a globally tracked engine is alive.
     fn has_live_backend(&self) -> bool {
-        current_llama().is_some_and(|adapter| adapter.is_alive())
+        current_engine().is_some_and(|adapter| adapter.is_alive())
     }
 
-    /// Record the start of the llama backend.
-    fn record_start(&mut self, model_path: &str) {
-        let settings = AppSettings::load();
+    /// Record the start of an engine.
+    fn record_start(&mut self, name: &str, model_path: &str, port: u16) {
         self.backends.push(ManagedBackend {
-            name: "llama".to_string(),
+            name: name.to_string(),
             model_path: model_path.to_string(),
-            port: settings.effective_llama_port(),
+            port,
             started_at: SystemTime::now(),
         });
     }
 
-    fn backend_info(settings: &AppSettings) -> BackendInfo {
+    fn backend_info(settings: &AppSettings, name: &str) -> BackendInfo {
+        let (port, path) = match name {
+            "mlx" => (
+                settings.effective_mlx_port(),
+                settings
+                    .mlx_python()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+            ),
+            _ => (
+                settings.effective_llama_port(),
+                settings.llama_server_path.clone().unwrap_or_default(),
+            ),
+        };
         BackendInfo {
-            name: "llama".to_string(),
+            name: name.to_string(),
             state: BackendState::Running,
-            port: settings.effective_llama_port(),
-            path: settings.llama_server_path.clone().unwrap_or_default(),
+            port,
+            path,
         }
     }
 
     /// Start the llama backend for `model_path`. Errors when a backend is
     /// already running (health re-checked via `is_alive`).
     pub async fn start(&mut self, model_path: &str) -> Result<BackendInfo> {
+        self.start_llama(model_path).await
+    }
+
+    /// Start the llama.cpp backend.
+    pub async fn start_llama(&mut self, model_path: &str) -> Result<BackendInfo> {
         if self.has_live_backend() {
             bail!("backend already running");
         }
         let settings = AppSettings::load();
         llama::start(&settings, model_path.to_string()).await?;
-        let info = Self::backend_info(&settings);
-        self.record_start(model_path);
+        let info = Self::backend_info(&settings, "llama");
+        self.record_start("llama", model_path, info.port);
         Ok(info)
     }
 
-    /// Stop the named backend and stop the global llama process.
+    /// Start the MLX backend for a model directory.
+    pub async fn start_mlx(&mut self, model_path: &str) -> Result<BackendInfo> {
+        if self.has_live_backend() {
+            bail!("backend already running");
+        }
+        let settings = AppSettings::load();
+        mlx::start(&settings, model_path.to_string()).await?;
+        let info = Self::backend_info(&settings, "mlx");
+        self.record_start("mlx", model_path, info.port);
+        Ok(info)
+    }
+
+    /// Start the backend that owns `format` (`gguf` or `mlx`).
+    pub async fn start_model(&mut self, format: &str, model_path: &str) -> Result<BackendInfo> {
+        if format.eq_ignore_ascii_case("mlx") {
+            self.start_mlx(model_path).await
+        } else {
+            self.start_llama(model_path).await
+        }
+    }
+
+    /// Stop the named backend and stop the global engine process.
     pub fn stop(&mut self, name: &str) -> Result<()> {
         if !self.backends.iter().any(|backend| backend.name == name) {
             bail!("unknown backend: {name}");
         }
         self.backends.retain(|backend| backend.name != name);
-        if let Some(adapter) = current_llama() {
+        // Take the handle first: the next start must not replace a dead
+        // adapter whose Drop would delete the new engine's PID file.
+        if let Some(adapter) = take_engine() {
             adapter.kill()?;
         }
         Ok(())
@@ -86,14 +128,17 @@ impl ProcessManager {
 
     /// Restart the named backend with the model path it was started with.
     pub async fn restart(&mut self, name: &str) -> Result<BackendInfo> {
-        let model_path = self
+        let (format, model_path) = self
             .backends
             .iter()
             .find(|backend| backend.name == name)
-            .map(|backend| backend.model_path.clone())
+            .map(|backend| {
+                let format = if backend.name == "mlx" { "mlx" } else { "gguf" };
+                (format, backend.model_path.clone())
+            })
             .ok_or_else(|| anyhow!("unknown backend: {name}"))?;
         self.stop(name)?;
-        self.start(&model_path).await
+        self.start_model(format, &model_path).await
     }
 
     /// Drop records whose engine process is gone (crash, external kill).
@@ -102,7 +147,7 @@ impl ProcessManager {
         if self.backends.is_empty() {
             return false;
         }
-        let alive = current_llama().is_some_and(|adapter| adapter.is_alive());
+        let alive = current_engine().is_some_and(|adapter| adapter.is_alive());
         if alive {
             return false;
         }
@@ -119,7 +164,7 @@ impl ProcessManager {
     /// Stop every tracked backend and clear the registry.
     pub fn shutdown(&mut self) {
         self.backends.clear();
-        shutdown_llama();
+        shutdown_engine();
     }
 }
 
@@ -150,15 +195,32 @@ fn start_lock() -> &'static tokio::sync::Mutex<()> {
 /// Start the llama backend using the shared manager. Errors when a backend
 /// is already running.
 pub async fn start(model_path: &str) -> Result<BackendInfo> {
+    start_model("gguf", model_path).await
+}
+
+/// Start an MLX model directory using the shared manager.
+pub async fn start_mlx(model_path: &str) -> Result<BackendInfo> {
+    start_model("mlx", model_path).await
+}
+
+/// Start the backend that owns `format` (`gguf` or `mlx`).
+pub async fn start_model(format: &str, model_path: &str) -> Result<BackendInfo> {
     let _guard = start_lock().lock().await;
     let settings = AppSettings::load();
     lock_manager().reconcile();
     if lock_manager().has_live_backend() {
         bail!("backend already running");
     }
-    llama::start(&settings, model_path.to_string()).await?;
-    lock_manager().record_start(model_path);
-    Ok(ProcessManager::backend_info(&settings))
+    let name = if format.eq_ignore_ascii_case("mlx") {
+        mlx::start(&settings, model_path.to_string()).await?;
+        "mlx"
+    } else {
+        llama::start(&settings, model_path.to_string()).await?;
+        "llama"
+    };
+    let info = ProcessManager::backend_info(&settings, name);
+    lock_manager().record_start(name, model_path, info.port);
+    Ok(info)
 }
 
 /// Auto-start the llama backend from persisted settings (`auto_start_llama`
@@ -173,8 +235,26 @@ pub async fn start_from_settings(settings: &AppSettings) -> Result<BackendInfo> 
         bail!("backend already running");
     }
     llama::start(settings, model_path.clone()).await?;
-    lock_manager().record_start(&model_path);
-    Ok(ProcessManager::backend_info(settings))
+    let info = ProcessManager::backend_info(settings, "llama");
+    lock_manager().record_start("llama", &model_path, info.port);
+    Ok(info)
+}
+
+/// Auto-start the MLX backend from persisted settings (`auto_start_mlx` and
+/// `last_mlx_model_path`) on app launch.
+pub async fn start_mlx_from_settings(settings: &AppSettings) -> Result<BackendInfo> {
+    let _guard = start_lock().lock().await;
+    let model_path = settings
+        .last_mlx_model_path
+        .clone()
+        .ok_or_else(|| anyhow!("no saved MLX model to auto-start"))?;
+    if lock_manager().has_live_backend() {
+        bail!("backend already running");
+    }
+    mlx::start(settings, model_path.clone()).await?;
+    let info = ProcessManager::backend_info(settings, "mlx");
+    lock_manager().record_start("mlx", &model_path, info.port);
+    Ok(info)
 }
 
 /// Stop the named backend.
@@ -184,14 +264,17 @@ pub fn stop(name: &str) -> Result<()> {
 
 /// Restart the named backend.
 pub async fn restart(name: &str) -> Result<BackendInfo> {
-    let model_path = lock_manager()
+    let (format, model_path) = lock_manager()
         .list()
         .iter()
         .find(|backend| backend.name == name)
-        .map(|backend| backend.model_path.clone())
+        .map(|backend| {
+            let format = if backend.name == "mlx" { "mlx" } else { "gguf" };
+            (format, backend.model_path.clone())
+        })
         .ok_or_else(|| anyhow!("unknown backend: {name}"))?;
     lock_manager().stop(name)?;
-    start(&model_path).await
+    start_model(format, &model_path).await
 }
 
 /// Tracked backends in start order (stale records pruned first).
@@ -209,7 +292,7 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::set_llama;
+    use crate::backend::{current_llama, set_llama};
     use std::time::SystemTime;
 
     fn reset() {
@@ -226,47 +309,42 @@ mod tests {
     fn record_start_tracks_backend_details() {
         reset();
         let mut manager = ProcessManager::new();
-        manager.record_start("/tmp/models/model.gguf");
+        manager.record_start("llama", "/tmp/models/model.gguf", 1245);
         let backends = manager.list();
         assert_eq!(backends.len(), 1);
         assert_eq!(backends[0].name, "llama");
         assert_eq!(backends[0].model_path, "/tmp/models/model.gguf");
-        assert_eq!(
-            backends[0].port,
-            AppSettings::load().effective_llama_port()
-        );
+        assert_eq!(backends[0].port, AppSettings::load().effective_llama_port());
         assert!(backends[0].started_at <= SystemTime::now());
     }
 
     #[tokio::test]
     async fn start_errors_when_already_running() {
-        let _guard = PM_REAL_TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = PM_REAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         reset();
         let mut manager = ProcessManager::new();
         set_llama(llama::LlamaCppAdapter::test_live(4321));
         assert!(manager.has_live_backend());
 
-        let err = manager
-            .start("/tmp/models/model.gguf")
-            .await
-            .unwrap_err();
+        let err = manager.start("/tmp/models/model.gguf").await.unwrap_err();
         assert!(err.to_string().contains("already running"));
         reset();
     }
 
     #[tokio::test]
     async fn start_errors_when_no_binary_configured() {
-        let _guard = PM_REAL_TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = PM_REAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         reset();
         let original = AppSettings::load();
         let mut settings = AppSettings::default();
         settings.llama_server_path = None;
         settings.save().expect("save settings without binary");
         let mut manager = ProcessManager::new();
-        let err = manager
-            .start("/tmp/models/model.gguf")
-            .await
-            .unwrap_err();
+        let err = manager.start("/tmp/models/model.gguf").await.unwrap_err();
         assert!(err.to_string().contains("llama_server_path"));
         original.save().expect("restore settings");
     }
@@ -275,7 +353,7 @@ mod tests {
     fn stop_removes_record_and_stops_global() {
         reset();
         let mut manager = ProcessManager::new();
-        manager.record_start("/tmp/models/model.gguf");
+        manager.record_start("llama", "/tmp/models/model.gguf", 1245);
         assert_eq!(manager.list().len(), 1);
 
         manager.stop("llama").unwrap();
@@ -293,18 +371,23 @@ mod tests {
     fn shutdown_clears_tracked_backends() {
         reset();
         let mut manager = ProcessManager::new();
-        manager.record_start("/tmp/models/model.gguf");
+        manager.record_start("llama", "/tmp/models/model.gguf", 1245);
         manager.shutdown();
         assert!(manager.list().is_empty());
     }
 
     #[test]
     fn reconcile_clears_records_when_engine_is_gone() {
-        let _guard = PM_REAL_TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = PM_REAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         reset();
         let mut manager = ProcessManager::new();
-        manager.record_start("/tmp/models/model.gguf");
-        assert!(manager.reconcile(), "a record without a live engine is stale");
+        manager.record_start("llama", "/tmp/models/model.gguf", 1245);
+        assert!(
+            manager.reconcile(),
+            "a record without a live engine is stale"
+        );
         assert!(manager.list().is_empty());
         assert!(!manager.reconcile(), "second pass has nothing to clear");
     }
@@ -314,8 +397,8 @@ mod tests {
     // a real spawned backend process, not bookkeeping stubs.
     // ------------------------------------------------------------------
 
-    use std::path::PathBuf;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     /// Write a small Python HTTP server that answers 200 on `/health` and
@@ -423,7 +506,9 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
     #[tokio::test]
     async fn manager_start_spawns_real_backend_and_health_is_ready() {
-        let _guard = PM_REAL_TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = PM_REAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         reset();
         let script = std::env::temp_dir().join("litesudio-pm-fake-backend.py");
         write_fake_backend(&script);
@@ -443,7 +528,9 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
         // A real process runs: `ps` shows the fake backend command line.
         assert!(
-            poll_until(Duration::from_secs(5), || process_count(&script.display().to_string()) > 0),
+            poll_until(Duration::from_secs(5), || process_count(
+                &script.display().to_string()
+            ) > 0),
             "ps should show the fake backend process"
         );
 
@@ -463,11 +550,17 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
         // Stop: the real process exits and the adapter reports dead.
         super::stop("llama").expect("manager stop");
         assert!(
+            current_engine().is_none(),
+            "stop must release the engine slot for the next start"
+        );
+        assert!(
             poll_until(Duration::from_secs(5), || !adapter.is_alive()),
             "adapter should report dead after stop"
         );
         assert!(
-            poll_until(Duration::from_secs(5), || process_count(&script.display().to_string()) == 0),
+            poll_until(Duration::from_secs(5), || process_count(
+                &script.display().to_string()
+            ) == 0),
             "ps should show no fake backend process after stop"
         );
 
@@ -476,7 +569,9 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
     #[tokio::test]
     async fn manager_restart_relaunches_the_backend() {
-        let _guard = PM_REAL_TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = PM_REAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         reset();
         let script = std::env::temp_dir().join("litesudio-pm-fake-backend.py");
         write_fake_backend(&script);
@@ -495,7 +590,8 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
         // Restart stopped then started the backend: it is alive again.
         assert!(
-            poll_until(Duration::from_secs(5), || current_llama().is_some_and(|a| a.is_alive())),
+            poll_until(Duration::from_secs(5), || current_llama()
+                .is_some_and(|a| a.is_alive())),
             "restarted backend should be alive"
         );
         assert_eq!(super::list().len(), 1);

@@ -15,11 +15,26 @@ fn packaged_webview_has_a_strict_content_security_policy() {
     let csp = config["app"]["security"]["csp"]
         .as_str()
         .expect("csp must be a string, not null");
-    assert!(csp.contains("default-src 'self'"), "CSP must default-deny: {csp}");
-    assert!(csp.contains("script-src 'self'"), "scripts must be same-origin: {csp}");
-    assert!(!csp.contains("'unsafe-eval'"), "eval must stay blocked: {csp}");
-    assert!(!csp.contains("script-src 'unsafe-inline'"), "inline scripts stay blocked: {csp}");
-    assert!(csp.contains("object-src 'none'"), "plugins must stay blocked: {csp}");
+    assert!(
+        csp.contains("default-src 'self'"),
+        "CSP must default-deny: {csp}"
+    );
+    assert!(
+        csp.contains("script-src 'self'"),
+        "scripts must be same-origin: {csp}"
+    );
+    assert!(
+        !csp.contains("'unsafe-eval'"),
+        "eval must stay blocked: {csp}"
+    );
+    assert!(
+        !csp.contains("script-src 'unsafe-inline'"),
+        "inline scripts stay blocked: {csp}"
+    );
+    assert!(
+        csp.contains("object-src 'none'"),
+        "plugins must stay blocked: {csp}"
+    );
     assert!(
         csp.contains("connect-src") && csp.contains("ipc:"),
         "Tauri IPC must remain reachable: {csp}"

@@ -76,7 +76,8 @@ async fn pm_real_lifecycle_rounds() {
     assert!(adapter.is_alive(), "spawned process should be alive");
 
     let deadline = Instant::now() + Duration::from_secs(5);
-    while adapter.wait_until_ready(Duration::from_millis(200))
+    while adapter
+        .wait_until_ready(Duration::from_millis(200))
         .await
         .is_err()
     {
@@ -89,11 +90,16 @@ async fn pm_real_lifecycle_rounds() {
     assert_eq!(backends[0].model_path, model_path);
 
     backend::manager::stop("llama").expect("stop");
-    assert!(backend::manager::list().is_empty(), "list clears after stop");
+    assert!(
+        backend::manager::list().is_empty(),
+        "list clears after stop"
+    );
     assert!(!adapter.is_alive(), "process dead after stop");
 
     // Round 2: start again, reject a double start, then restart.
-    backend::manager::start(model_path).await.expect("start again");
+    backend::manager::start(model_path)
+        .await
+        .expect("start again");
     let err = backend::manager::start(model_path)
         .await
         .expect_err("double start should fail");
@@ -130,7 +136,10 @@ async fn pm_global_api_strict_edges() {
     // start() with a model that does not exist errors and records nothing.
     let result = backend::manager::start("/tmp/definitely-missing-model.gguf").await;
     assert!(result.is_err(), "start with missing model should fail");
-    assert!(backend::manager::list().is_empty(), "no records on failed start");
+    assert!(
+        backend::manager::list().is_empty(),
+        "no records on failed start"
+    );
 
     backend::shutdown();
 }

@@ -1,10 +1,14 @@
 //! Real-HTTP integration tests for the axum API surface (Phase 4–5).
 //! Spawns the real router and exercises the real endpoints with reqwest.
 
-use std::{fs, path::PathBuf, time::{Duration, Instant}};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
-use simple_studio::api;
 use serde_json::Value;
+use simple_studio::api;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -49,7 +53,12 @@ async fn get_json(port: u16, path: &str) -> (u16, Value) {
 async fn post_json(port: u16, path: &str, body: Value) -> (u16, Value) {
     let client = reqwest::Client::new();
     let url = format!("http://127.0.0.1:{port}{path}");
-    let resp = client.post(&url).json(&body).send().await.expect("POST send");
+    let resp = client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .expect("POST send");
     let status = resp.status().as_u16();
     let body = resp.json::<Value>().await.unwrap_or(Value::Null);
     (status, body)
@@ -74,12 +83,18 @@ async fn api_models_returns_the_real_inventory() {
         .find(|model| model["format"] == "gguf" && model["runnable"] == true)
         .expect("at least one runnable GGUF");
     let weights = runnable["weights_path"].as_str().expect("weights path");
-    assert!(weights.ends_with(".gguf") && PathBuf::from(weights).exists(), "{weights}");
+    assert!(
+        weights.ends_with(".gguf") && PathBuf::from(weights).exists(),
+        "{weights}"
+    );
     let unsupported = models
         .iter()
         .find(|model| model["runnable"] == false && model["format"] == "gguf")
         .expect("the unsupported GGUF is still listed");
-    assert!(unsupported["reason"].as_str().unwrap_or("").contains("inkling2_loop"));
+    assert!(unsupported["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("inkling2_loop"));
     assert!(body["llama_build"].as_str().is_some());
     assert!(body["loaded"].is_null(), "no backend in this test process");
 }
@@ -96,7 +111,10 @@ async fn load_rejects_unsupported_architecture_with_reason() {
     assert_eq!(status, 400, "body: {body}");
     assert_eq!(body["ok"], false);
     let reason = body["error"].as_str().expect("reason");
-    assert!(reason.contains("inkling2_loop"), "reason should name the arch: {reason}");
+    assert!(
+        reason.contains("inkling2_loop"),
+        "reason should name the arch: {reason}"
+    );
 }
 
 #[tokio::test]
@@ -183,9 +201,17 @@ async fn v1_models_mirrors_the_inventory() {
 async fn post_chat_completions_rejects_invalid_body_with_400() {
     let port = start_router().await;
     // Missing `messages` (required by ChatRequest) -> deserialization failure.
-    let (status, body) = post_json(port, "/v1/chat/completions", serde_json::json!({"model": "x"})).await;
+    let (status, body) = post_json(
+        port,
+        "/v1/chat/completions",
+        serde_json::json!({"model": "x"}),
+    )
+    .await;
     assert_eq!(status, 400, "body: {body}");
-    assert!(body["error"]["message"].is_string(), "400 carries an error message");
+    assert!(
+        body["error"]["message"].is_string(),
+        "400 carries an error message"
+    );
 }
 
 #[tokio::test]
@@ -202,7 +228,10 @@ async fn post_chat_completions_without_loaded_model_returns_409() {
     .await;
     assert_eq!(status, 409, "body: {body}");
     assert!(body["error"]["message"].is_string());
-    assert_eq!(body["error"]["code"], "no_model", "clients can detect this case");
+    assert_eq!(
+        body["error"]["code"], "no_model",
+        "clients can detect this case"
+    );
 }
 
 #[tokio::test]
@@ -210,7 +239,10 @@ async fn api_logs_returns_a_lines_array() {
     let port = start_router().await;
     let (status, body) = get_json(port, "/api/logs?limit=5").await;
     assert_eq!(status, 200);
-    assert!(body["lines"].is_array(), "logs endpoint returns lines: {body}");
+    assert!(
+        body["lines"].is_array(),
+        "logs endpoint returns lines: {body}"
+    );
 }
 
 #[tokio::test]

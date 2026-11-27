@@ -64,7 +64,10 @@ mod tests {
 
         drop(first);
         let third = acquire(&path).expect("third acquire");
-        assert!(third.is_some(), "lock must be released when the guard drops");
+        assert!(
+            third.is_some(),
+            "lock must be released when the guard drops"
+        );
 
         drop(third);
         let _ = fs::remove_dir_all(path.parent().unwrap());

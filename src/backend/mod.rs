@@ -1,12 +1,13 @@
-//! External engine adapters (currently llama.cpp only).
+//! External engine adapters (llama.cpp and MLX).
 //!
 //! The process manager in [`manager`] is the source of truth for
 //! `GET /api/backends`; `list_backends` still reports live state for callers
-//! that only want the current status. At most one `llama-server` process is
-//! tracked at a time.
+//! that only want the current status. At most one engine process is tracked
+//! at a time, whichever format the user loaded.
 
 pub mod llama;
 pub mod manager;
+pub mod mlx;
 pub mod pidfile;
 
 use std::path::Path;
@@ -23,28 +24,113 @@ use serde_json::{json, Value};
 use crate::settings::AppSettings;
 
 use self::llama::LlamaCppAdapter;
+use self::mlx::MlxAdapter;
 
-/// Handle to the running llama.cpp adapter, if one has been started.
-static LLAMA: OnceLock<Mutex<Option<Arc<LlamaCppAdapter>>>> = OnceLock::new();
-
-fn llama_registry() -> &'static Mutex<Option<Arc<LlamaCppAdapter>>> {
-    LLAMA.get_or_init(|| Mutex::new(None))
+/// A running engine, whichever backend owns it.
+pub enum EngineAdapter {
+    Llama(Arc<LlamaCppAdapter>),
+    Mlx(Arc<MlxAdapter>),
 }
 
-fn lock_registry() -> std::sync::MutexGuard<'static, Option<Arc<LlamaCppAdapter>>> {
-    llama_registry()
+impl EngineAdapter {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Llama(adapter) => &adapter.name,
+            Self::Mlx(adapter) => &adapter.name,
+        }
+    }
+
+    pub fn port(&self) -> u16 {
+        match self {
+            Self::Llama(adapter) => adapter.port,
+            Self::Mlx(adapter) => adapter.port,
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Llama(adapter) => &adapter.path,
+            Self::Mlx(adapter) => &adapter.path,
+        }
+    }
+
+    pub fn model_path(&self) -> Option<&str> {
+        match self {
+            Self::Llama(adapter) => adapter.model_path.as_deref(),
+            Self::Mlx(adapter) => adapter.model_path.as_deref(),
+        }
+    }
+
+    pub fn is_alive(&self) -> bool {
+        match self {
+            Self::Llama(adapter) => adapter.is_alive(),
+            Self::Mlx(adapter) => adapter.is_alive(),
+        }
+    }
+
+    pub fn kill(&self) -> anyhow::Result<()> {
+        match self {
+            Self::Llama(adapter) => adapter.kill(),
+            Self::Mlx(adapter) => adapter.kill(),
+        }
+    }
+
+    pub async fn proxy(&self, body: &Value) -> anyhow::Result<Response> {
+        match self {
+            Self::Llama(adapter) => adapter.proxy(body).await,
+            Self::Mlx(adapter) => adapter.proxy(body).await,
+        }
+    }
+}
+
+/// Handle to the running engine, if one has been started.
+static ENGINE: OnceLock<Mutex<Option<Arc<EngineAdapter>>>> = OnceLock::new();
+
+fn engine_registry() -> &'static Mutex<Option<Arc<EngineAdapter>>> {
+    ENGINE.get_or_init(|| Mutex::new(None))
+}
+
+fn lock_registry() -> std::sync::MutexGuard<'static, Option<Arc<EngineAdapter>>> {
+    engine_registry()
         .lock()
         .unwrap_or_else(|err| err.into_inner())
 }
 
 /// Replace the tracked adapter. Dropping the previous handle kills its child.
 pub(crate) fn set_llama(adapter: LlamaCppAdapter) {
-    *lock_registry() = Some(Arc::new(adapter));
+    *lock_registry() = Some(Arc::new(EngineAdapter::Llama(Arc::new(adapter))));
+}
+
+/// Replace the tracked adapter with an MLX engine.
+pub(crate) fn set_mlx(adapter: MlxAdapter) {
+    *lock_registry() = Some(Arc::new(EngineAdapter::Mlx(Arc::new(adapter))));
 }
 
 /// Clone the current handle so callers can await without holding the lock.
-pub fn current_llama() -> Option<Arc<LlamaCppAdapter>> {
+pub fn current_engine() -> Option<Arc<EngineAdapter>> {
     lock_registry().clone()
+}
+
+/// Clone the current handle when it is a llama.cpp adapter.
+pub fn current_llama() -> Option<Arc<LlamaCppAdapter>> {
+    match current_engine().as_deref() {
+        Some(EngineAdapter::Llama(adapter)) => Some(adapter.clone()),
+        _ => None,
+    }
+}
+
+/// Clone the current handle when it is an MLX adapter.
+pub fn current_mlx() -> Option<Arc<MlxAdapter>> {
+    match current_engine().as_deref() {
+        Some(EngineAdapter::Mlx(adapter)) => Some(adapter.clone()),
+        _ => None,
+    }
+}
+
+/// Remove the engine handle from the registry without killing it, so the
+/// caller can stop it after the slot is free for a replacement.
+pub fn take_engine() -> Option<Arc<EngineAdapter>> {
+    lock_registry().take()
 }
 
 /// Stop any running engine. Safe to call at shutdown or from a Tauri command.
@@ -75,44 +161,43 @@ pub struct BackendInfo {
 
 /// Backend overview derived from settings, binary presence and process state.
 pub fn list_backends(settings: &AppSettings) -> Vec<BackendInfo> {
+    let live = current_engine().filter(|adapter| adapter.is_alive());
+    if let Some(adapter) = live {
+        return vec![BackendInfo {
+            name: adapter.name().to_string(),
+            state: BackendState::Running,
+            port: adapter.port(),
+            path: adapter.path().to_string(),
+        }];
+    }
+
     let path = settings.llama_server_path.clone().unwrap_or_default();
     let binary_exists = settings
         .llama_server_path
         .as_deref()
         .map(|candidate| Path::new(candidate).exists())
         .unwrap_or(false);
-    let live = current_llama().filter(|adapter| adapter.is_alive());
-
-    let state = if live.is_some() {
-        BackendState::Running
-    } else if !binary_exists {
-        BackendState::Error
-    } else {
+    let state = if binary_exists {
         BackendState::Stopped
-    };
-
-    // Prefer the process's own config when it is live; otherwise report what
-    // settings would be used for the next start.
-    let (name, port, path) = match live {
-        Some(adapter) => (adapter.name.clone(), adapter.port, adapter.path.clone()),
-        None => ("llama".to_string(), settings.effective_llama_port(), path),
+    } else {
+        BackendState::Error
     };
 
     vec![BackendInfo {
-        name,
+        name: "llama".to_string(),
         state,
-        port,
+        port: settings.effective_llama_port(),
         path,
     }]
 }
 
-/// Proxy a chat request to llama.cpp when available.
+/// Proxy a chat request to the live engine when available.
 ///
-/// Returns `None` when no backend is running so the caller can fall back to
-/// its existing stub. Transport failures surface as a 502 rather than being
-/// silently swallowed.
-pub async fn try_llama_proxy(body: &Value) -> Option<Response> {
-    let adapter = current_llama()?;
+/// Returns `None` when no backend is running so the caller can report that
+/// clearly. Transport failures surface as a 502 rather than being silently
+/// swallowed.
+pub async fn try_proxy(body: &Value) -> Option<Response> {
+    let adapter = current_engine()?;
     if !adapter.is_alive() {
         return None;
     }
