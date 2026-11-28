@@ -1,6 +1,6 @@
 [package]
 name = "simple-studio"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 description = "Lightweight local LLM studio (Tauri 2 + axum, system WKWebView)"
 

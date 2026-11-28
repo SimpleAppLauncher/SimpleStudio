@@ -10,8 +10,8 @@ you a small chat window and a local OpenAI-compatible API.
 Built with Tauri 2 and the system WKWebView. No bundled Chromium, no Electron,
 no Node runtime, no account, no telemetry.
 
-**Status: v0.1.0 — Beta.** Everything before v0.1 was alpha. v0.1.0 is the
-first beta, which means it works, but rough edges are expected.
+**Status: v0.0.1 — Alpha.** Everything before v0.1 is alpha. v0.1.0 will be
+the first beta. It works, but rough edges are expected.
 
 ![SimpleStudio screenshot](docs/screenshot.png)
 

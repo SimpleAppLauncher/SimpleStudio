@@ -1,6 +1,6 @@
 # Privacy Notice for SimpleStudio (draft)
 
-Version: 0.1.0 · Effective date: November 28, 2026
+Version: 0.0.1 · Effective date: November 28, 2026
 
 This notice is for SimpleStudio. "We" means the people who make the app. "You" means the person using it. We wrote this in plain words. If a word is not clear, open an issue at https://github.com/SimpleAppLauncher/SimpleStudio/issues.
 
@@ -72,7 +72,7 @@ Questions? Open an issue at https://github.com/SimpleAppLauncher/SimpleStudio/is
 
 ## Version and changes
 
-Version: 0.1.0. Effective date: November 28, 2026.
+Version: 0.0.1. Effective date: November 28, 2026.
 
 We may change this notice. When we do, we will update the version and date at the top.
 

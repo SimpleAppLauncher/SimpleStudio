@@ -4,7 +4,7 @@
     "frontendDist": "frontend/dist"
   },
   "productName": "SimpleStudio",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "identifier": "ai.simple-studio.macos",
   "app": {
     "withGlobalTauri": true,
