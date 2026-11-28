@@ -1,21 +1,25 @@
 # SimpleStudio backlog and requirements status
 
-Status: living document. Last updated 2026-11-27.
+Status: living document. Last updated 2026-11-28.
 This file exists so nothing discussed is silently dropped. It is a plan, not a claim that
 anything below is built. `DONE` means verified in this repo; `OPEN` means not built.
 
-## Current verified state (2026-11-27)
+## Current verified state (2026-11-28)
 
-- Rust suite: 48 library tests + 26 integration tests, all passing.
-- Frontend: 17 app/Markdown tests pass; contract script run at session end.
+- Rust suite: 51 library + 1 binary + 26 integration tests, all passing.
+- Frontend: 21 app + 8 Markdown tests pass; contract script run at session end.
 - llama.cpp GGUF chat works with LFM3-1.7B and LFM3-Omni-2B. Inkling is unsupported by
   the pinned b12359 build (`inkling2_loop`) and must not be loaded.
 - MLX chat works with `gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit` through the real
   `mlx_lm server`: load, streamed chat, reasoning display, unload, force-quit orphan
   reaping. The 27B Ternary Bonsai model is detected as runnable but has not been run;
   Inkling MLX is rejected (`inkling2_loop`).
-- Chats persist in the webview's `localStorage`; images are not persisted and the image
-  button is hidden.
+- Chats persist in the webview's `localStorage`; reasoning is persisted, images are not
+  and the image button is hidden.
+- UI audit fixes landed: sidebar reopen/persistence, actionable errors, GGUF binary gate,
+  unload error propagation, external-link handling, logs scroll/copy feedback, MLX
+  auto-start UI, reasoning persistence, storage-quota warning, app-like selection rules,
+  and accessibility labels/focus styles.
 - API binds loopback only; no auth token yet.
 - The UI is still the plain functional shell; a visual redesign is deliberately pinned.
 
@@ -32,6 +36,8 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
 | Settings 0600 + atomic write | DONE | `write_atomic` in `src/settings.rs` |
 | MLX backend | DONE | `src/backend/mlx.rs`; real Gemma 4 12B load/chat/unload/orphan test |
 | Critical `.gitignore` | DONE | secrets, signing, local data, models, venvs ignored |
+| UI audit critical fixes | DONE | sidebar reopen, error mapping, GGUF gate, unload errors, external links |
+| Test isolation | DONE | manager tests use a temporary HOME; real settings verified unchanged |
 
 ## Must do later — pinned
 
@@ -58,9 +64,11 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
 
 ### Core v0.1 features still open
 
-- [ ] MLX follow-ups: pass a restricted `--allowed-origins` (mlx-lm defaults to `*`),
-      run the 27B Ternary Bonsai model, and add an MLX auto-start checkbox to the UI.
+- [ ] MLX follow-ups: pass a restricted `--allowed-origins` (mlx-lm defaults to `*`)
+      and run the 27B Ternary Bonsai model. MLX auto-start UI is DONE.
 - [ ] UI visual redesign (user: current UI is "horendous"; fix later, do not forget).
+- [ ] UI audit remaining: model rescan, load progress/cancel, settings active-engine
+      warning, chat ordering/delete/rename, image pipeline, native shortcuts, error boundary.
 - [ ] `niko1221/strata` backend — immediately after MLX, before additional GGUF work,
       Ollama, vLLM, HF store, etc. Not yet verified: format, binary/package, license,
       platform, architecture. Check before implementing.

@@ -60,6 +60,27 @@ fn stop_mlx() -> Result<(), String> {
     backend::manager::stop("mlx").map_err(|err| err.to_string())
 }
 
+/// Only normal web links may leave the app; `file:`, `javascript:` and
+/// `data:` URLs are rejected before they reach the OS handler.
+fn validate_external_url(raw: &str) -> Result<String, String> {
+    let url = reqwest::Url::parse(raw).map_err(|err| format!("invalid URL: {err}"))?;
+    match url.scheme() {
+        "http" | "https" => Ok(url.to_string()),
+        scheme => Err(format!("unsupported URL scheme: {scheme}")),
+    }
+}
+
+/// Open a link in the user's browser instead of navigating the app webview.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let url = validate_external_url(&url)?;
+    std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map_err(|err| format!("could not open browser: {err}"))?;
+    Ok(())
+}
+
 fn main() {
     // Refuse a second copy before it can reap the first copy's engine or bind
     // another API port. The lock is held until this process exits.
@@ -83,7 +104,8 @@ fn main() {
             start_llama,
             stop_llama,
             start_mlx,
-            stop_mlx
+            stop_mlx,
+            open_url
         ])
         .setup(|_app| {
             let settings = AppSettings::load();
@@ -134,4 +156,24 @@ fn main() {
     backend::manager::shutdown();
     backend::shutdown();
     app.expect("error while running SimpleStudio");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn external_links_are_limited_to_http_and_https() {
+        assert!(super::validate_external_url("https://example.com/a").is_ok());
+        assert!(super::validate_external_url("http://example.com").is_ok());
+        for url in [
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+            "not a url",
+        ] {
+            assert!(
+                super::validate_external_url(url).is_err(),
+                "{url} must not be opened externally"
+            );
+        }
+    }
 }

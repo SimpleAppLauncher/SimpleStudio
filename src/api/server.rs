@@ -275,17 +275,35 @@ async fn load_model(Json(req): Json<LoadRequest>) -> Response {
 }
 
 /// Stop the tracked backend. Idempotent: unloading nothing is still success.
-async fn unload_model() -> Json<Value> {
+async fn unload_model() -> Response {
     let loaded = models::loaded_model();
     let was_loaded = loaded.is_some();
-    if let Some(loaded) = loaded {
+    let stopped = match loaded {
         // The tracked backend name is the engine that actually owns the
         // process (`llama` or `mlx`).
-        if let Err(err) = backend::manager::stop(&loaded.engine) {
-            eprintln!("[api] unload failed: {err}");
-        }
+        Some(loaded) => backend::manager::stop(&loaded.engine),
+        None => Ok(()),
+    };
+    unload_response(was_loaded, stopped)
+}
+
+fn unload_response(was_loaded: bool, stopped: anyhow::Result<()>) -> Response {
+    match stopped {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "stopped": was_loaded })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "ok": false,
+                "error": err.to_string(),
+                "code": "stop_failed",
+            })),
+        )
+            .into_response(),
     }
-    Json(json!({ "ok": true, "stopped": was_loaded }))
 }
 
 /// OpenAI-compatible view over the same inventory. GGUF first: those are the
@@ -369,6 +387,15 @@ mod tests {
         let data = list["data"].as_array().expect("data array");
         assert_eq!(data[0]["object"], "model");
         assert!(!data[0]["id"].as_str().unwrap_or_default().is_empty());
+    }
+
+    #[test]
+    fn unload_failure_is_reported_instead_of_claiming_success() {
+        let response = unload_response(true, Err(anyhow::anyhow!("kill failed")));
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let response = unload_response(false, Ok(()));
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[test]

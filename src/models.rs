@@ -260,6 +260,7 @@ fn runnability(
     format: &str,
     arch: Option<&str>,
     weights: Option<&str>,
+    llama_available: bool,
     mlx_available: bool,
 ) -> (bool, String) {
     if format == "mlx" {
@@ -292,7 +293,16 @@ fn runnability(
         );
     }
     match arch {
-        Some(arch) if SUPPORTED_ARCHS.contains(&arch) => (true, String::new()),
+        Some(arch) if SUPPORTED_ARCHS.contains(&arch) => {
+            if !llama_available {
+                return (
+                    false,
+                    "llama-server is not configured. Set llama_server_path in Settings."
+                        .to_string(),
+                );
+            }
+            (true, String::new())
+        }
         Some(arch) => (
             false,
             format!("llama.cpp {LLAMA_BUILD} does not support the '{arch}' architecture"),
@@ -308,14 +318,14 @@ fn runnability(
 pub fn model_views() -> Vec<ModelView> {
     let inventory = read_inventory();
     let loaded = loaded_model();
-    let mlx_available = AppSettings::load().mlx_python().is_some();
+    let (llama_available, mlx_available) = engine_availability();
     let mut views: Vec<ModelView> = inventory
         .get("models")
         .and_then(Value::as_array)
         .map(|models| {
             models
                 .iter()
-                .map(|model| view_from(model, mlx_available))
+                .map(|model| view_from(model, llama_available, mlx_available))
                 .collect()
         })
         .unwrap_or_default();
@@ -333,7 +343,16 @@ pub fn model_views() -> Vec<ModelView> {
     views
 }
 
-fn view_from(model: &Value, mlx_available: bool) -> ModelView {
+fn engine_availability() -> (bool, bool) {
+    let settings = AppSettings::load();
+    let llama_available = settings
+        .llama_server_path
+        .as_deref()
+        .is_some_and(|path| std::path::Path::new(path).is_file());
+    (llama_available, settings.mlx_python().is_some())
+}
+
+fn view_from(model: &Value, llama_available: bool, mlx_available: bool) -> ModelView {
     let format = model
         .get("format")
         .and_then(Value::as_str)
@@ -360,8 +379,13 @@ fn view_from(model: &Value, mlx_available: bool) -> ModelView {
         "mlx" if !path.is_empty() => Some(path.clone()),
         _ => None,
     };
-    let (runnable, reason) =
-        runnability(&format, arch.as_deref(), weights.as_deref(), mlx_available);
+    let (runnable, reason) = runnability(
+        &format,
+        arch.as_deref(),
+        weights.as_deref(),
+        llama_available,
+        mlx_available,
+    );
 
     ModelView {
         name: model
@@ -392,8 +416,8 @@ pub fn loaded_model() -> Option<LoadedModel> {
     if !alive {
         return None;
     }
-    let mlx_available = AppSettings::load().mlx_python().is_some();
-    let name = model_views_without_loaded(mlx_available)
+    let (llama_available, mlx_available) = engine_availability();
+    let name = model_views_without_loaded(llama_available, mlx_available)
         .into_iter()
         .find(|view| view.weights_path.as_deref() == Some(backend.model_path.as_str()))
         .map(|view| view.name)
@@ -414,7 +438,7 @@ pub fn loaded_model() -> Option<LoadedModel> {
 
 /// Inventory views without consulting process state (avoids recursion from
 /// `loaded_model`, which only needs the weights-path index).
-fn model_views_without_loaded(mlx_available: bool) -> Vec<ModelView> {
+fn model_views_without_loaded(llama_available: bool, mlx_available: bool) -> Vec<ModelView> {
     let inventory = read_inventory();
     inventory
         .get("models")
@@ -422,7 +446,7 @@ fn model_views_without_loaded(mlx_available: bool) -> Vec<ModelView> {
         .map(|models| {
             models
                 .iter()
-                .map(|model| view_from(model, mlx_available))
+                .map(|model| view_from(model, llama_available, mlx_available))
                 .collect()
         })
         .unwrap_or_default()
@@ -444,26 +468,50 @@ mod tests {
 
     #[test]
     fn runnability_uses_the_pinned_architecture_list() {
-        assert!(runnability("gguf", Some("lfm3"), Some("/models/x.gguf"), false).0);
-        assert!(runnability("gguf", Some("qwen3"), Some("/models/x.gguf"), false).0);
+        assert!(runnability("gguf", Some("lfm3"), Some("/models/x.gguf"), true, false).0);
+        assert!(runnability("gguf", Some("qwen3"), Some("/models/x.gguf"), true, false).0);
 
-        let (ok, reason) =
-            runnability("gguf", Some("inkling2_loop"), Some("/models/x.gguf"), false);
+        let (ok, reason) = runnability(
+            "gguf",
+            Some("inkling2_loop"),
+            Some("/models/x.gguf"),
+            true,
+            false,
+        );
         assert!(!ok);
         assert!(reason.contains("inkling2_loop"), "{reason}");
 
         assert!(
-            !runnability("gguf", Some("lfm3"), None, false).0,
+            !runnability("gguf", Some("lfm3"), None, true, false).0,
             "no weights means no load"
         );
-        assert!(!runnability("gguf", None, Some("/models/x.gguf"), false).0);
-        assert!(!runnability("safetensors", None, Some("/models/x"), true).0);
+        assert!(!runnability("gguf", None, Some("/models/x.gguf"), true, false).0);
+        assert!(!runnability("safetensors", None, Some("/models/x"), true, true).0);
+    }
+
+    #[test]
+    fn gguf_runnability_requires_a_configured_llama_server() {
+        let (ok, reason) = runnability("gguf", Some("lfm3"), Some("/models/x.gguf"), false, true);
+        assert!(!ok, "a GGUF cannot load without a llama-server binary");
+        assert!(reason.contains("llama-server"), "{reason}");
+
+        assert!(
+            runnability("gguf", Some("lfm3"), Some("/models/x.gguf"), true, false).0,
+            "GGUF only needs the llama engine, not the MLX environment"
+        );
     }
 
     #[test]
     fn mlx_runnability_requires_a_python_environment_and_known_architecture() {
         assert!(
-            runnability("mlx", Some("gemma4_unified"), Some("/models/mlx-dir"), true).0,
+            runnability(
+                "mlx",
+                Some("gemma4_unified"),
+                Some("/models/mlx-dir"),
+                true,
+                true
+            )
+            .0,
             "a discovered MLX model runs when the Python environment exists"
         );
 
@@ -471,17 +519,24 @@ mod tests {
             "mlx",
             Some("gemma4_unified"),
             Some("/models/mlx-dir"),
+            true,
             false,
         );
         assert!(!ok);
         assert!(reason.contains("mlx_python_path"), "{reason}");
 
-        let (ok, reason) = runnability("mlx", Some("inkling2_loop"), Some("/models/mlx-dir"), true);
+        let (ok, reason) = runnability(
+            "mlx",
+            Some("inkling2_loop"),
+            Some("/models/mlx-dir"),
+            true,
+            true,
+        );
         assert!(!ok);
         assert!(reason.contains("inkling2_loop"), "{reason}");
 
         assert!(
-            !runnability("mlx", None, None, true).0,
+            !runnability("mlx", None, None, true, true).0,
             "a model needs a directory"
         );
     }

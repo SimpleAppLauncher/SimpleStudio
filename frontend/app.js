@@ -6,7 +6,7 @@
     active: "simplestudio.activeChat",
     settings: "simplestudio.settings",
   };
-  const DEFAULTS = { theme: "dark", model: "" };
+  const DEFAULTS = { theme: "dark", model: "", collapsed: false };
   // In the Tauri webview the UI is served from `tauri://localhost`, so API
   // calls must be absolute. The real port comes from the backend settings.
   const DEFAULT_API_BASE = "http://127.0.0.1:1234";
@@ -53,6 +53,9 @@
   const setMlxPort = $("set-mlx-port");
   const setServerPort = $("set-server-port");
   const setAutostart = $("set-autostart");
+  const setAutoStartMlx = $("set-auto-start-mlx");
+  const toggleSidebarBtn = $("toggle-sidebar");
+  const openSidebarBtn = $("open-sidebar");
   const logsBtn = $("logs-btn");
   const logsDialog = $("logs-dialog");
   const logsBody = $("logs-body");
@@ -79,7 +82,11 @@
   }
 
   function write(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) {
+      showNotice("Could not save UI state — local storage is full or unavailable.");
+    }
   }
 
   function uid() {
@@ -98,6 +105,20 @@
 
   function applyTheme(name) {
     root.setAttribute("data-theme", ["light", "dark", "auto"].includes(name) ? name : "dark");
+  }
+
+  function setSidebarCollapsed(collapsed) {
+    app.classList.toggle("collapsed", collapsed);
+    settings.collapsed = collapsed;
+    write(KEYS.settings, settings);
+    if (openSidebarBtn) {
+      openSidebarBtn.hidden = !collapsed;
+      openSidebarBtn.disabled = !collapsed;
+      openSidebarBtn.setAttribute("aria-expanded", String(!collapsed));
+    }
+    if (toggleSidebarBtn) {
+      toggleSidebarBtn.setAttribute("aria-expanded", String(!collapsed));
+    }
   }
 
   function clock(ts) {
@@ -122,6 +143,7 @@
       createdAt: c.createdAt,
       messages: c.messages.map((m) => {
         const copy = { role: m.role, content: m.content, ts: m.ts };
+        if (m.reasoning) copy.reasoning = m.reasoning;
         if (m.tps) copy.tps = m.tps;
         return copy;
       }),
@@ -290,6 +312,22 @@
   function setBusy(busy) {
     if (sendBtn) sendBtn.hidden = busy;
     if (stopBtn) stopBtn.hidden = !busy;
+    // Do not let the model action kill the engine mid-stream.
+    if (modelAction) modelAction.disabled = busy;
+  }
+
+  function chatErrorText(status, detail) {
+    let message;
+    if (status === 404 || status === 501) {
+      message = "The configured engine did not accept the chat request. Check llama_server_path or the MLX Python path in Settings.";
+    } else if (status === 502 || status === 503) {
+      message = "The engine is unavailable. Check Settings and the Logs drawer.";
+    } else if (status === 400) {
+      message = "The engine rejected the request.";
+    } else {
+      message = "The chat request failed (HTTP " + status + "). Check Settings and the Logs drawer.";
+    }
+    return detail ? message + " " + detail : message;
   }
 
   async function send() {
@@ -356,7 +394,11 @@
           code = (body.error && body.error.code) || "";
         } catch (_) {}
         if (code === "no_model") refreshModels();
-        throw new Error(detail || ("HTTP " + res.status));
+        throw new Error(
+          code === "no_model"
+            ? "No model is loaded. Pick one in the top bar and press Load."
+            : chatErrorText(res.status, detail)
+        );
       }
       await consumeStream(res.body, (delta, usage, reasoning) => {
         if (reasoning) {
@@ -380,6 +422,13 @@
           }
         }
       });
+      if (!assistantMsg.content && !assistantMsg.reasoning) {
+        const notice = "The engine returned an empty response.";
+        setStatus("Empty response", false);
+        showNotice(notice);
+        assistantMsg.content = "⚠ " + notice;
+        if (contentEl) contentEl.innerHTML = mdRender(assistantMsg.content);
+      }
     } catch (err) {
       if (err.name === "AbortError") {
         stopped = true;
@@ -507,11 +556,15 @@
     try {
       if (action === "stop") {
         setStatus("Stopping…");
-        await fetch(apiBase + "/api/models/unload", {
+        const res = await fetch(apiBase + "/api/models/unload", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: "{}",
         });
+        if (!res.ok) {
+          const detail = await res.text().catch(() => "");
+          throw new Error(detail || ("HTTP " + res.status));
+        }
         showNotice("Model unloaded.");
       } else {
         const model = selectedModel();
@@ -546,6 +599,7 @@
   }
 
   async function refreshLogs() {
+    const nearBottom = logsBody.scrollHeight - logsBody.scrollTop - logsBody.clientHeight < 40;
     try {
       const res = await fetch(apiBase + "/api/logs?limit=300", { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
@@ -555,7 +609,7 @@
         .map((entry) => String(entry.ts || "").slice(11, 23) + " " +
           String(entry.source || "app").padEnd(5) + " " + (entry.line || ""))
         .join("\n");
-      logsBody.scrollTop = logsBody.scrollHeight;
+      if (nearBottom) logsBody.scrollTop = logsBody.scrollHeight;
     } catch (err) {
       logsBody.textContent = "Could not read logs: " + (err.message || "unknown error");
     }
@@ -588,6 +642,7 @@
       setMlxPort.value = current.mlx_port;
       setServerPort.value = current.server_port;
       setAutostart.checked = !!current.auto_start_llama;
+      setAutoStartMlx.checked = !!current.auto_start_mlx;
       settingsDialog.dataset.originalServerPort = String(current.server_port);
     } catch (err) {
       settingsError.textContent = "Could not read settings: " + (err.message || "unknown error");
@@ -606,6 +661,7 @@
       mlx_port: Number(setMlxPort.value),
       server_port: Number(setServerPort.value),
       auto_start_llama: setAutostart.checked,
+      auto_start_mlx: setAutoStartMlx.checked,
     };
     try {
       const res = await fetch(apiBase + "/api/settings", {
@@ -630,7 +686,10 @@
   form.addEventListener("submit", (e) => { e.preventDefault(); send(); });
   stopBtn.addEventListener("click", stop);
   $("new-chat").addEventListener("click", createChat);
-  $("toggle-sidebar").addEventListener("click", () => app.classList.toggle("collapsed"));
+  toggleSidebarBtn.addEventListener("click", () => {
+    setSidebarCollapsed(!app.classList.contains("collapsed"));
+  });
+  openSidebarBtn.addEventListener("click", () => setSidebarCollapsed(false));
 
   input.addEventListener("input", autoGrow);
   input.addEventListener("keydown", (e) => {
@@ -641,6 +700,22 @@
   });
 
   messagesEl.addEventListener("click", async (e) => {
+    const link = e.target.closest ? e.target.closest("a[href]") : null;
+    if (link) {
+      e.preventDefault();
+      const href = link.getAttribute("href");
+      if (!href) return;
+      try {
+        const invoke =
+          window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+        if (invoke) await invoke("open_url", { url: href });
+        else window.open(href, "_blank", "noopener,noreferrer");
+      } catch (err) {
+        showNotice("Could not open link: " + (err.message || err));
+      }
+      return;
+    }
+
     const btn = e.target.closest(".copy-btn");
     if (!btn) return;
     const code = btn.parentElement.querySelector("pre code");
@@ -690,12 +765,20 @@
   $("logs-close").addEventListener("click", closeLogs);
   logsDialog.addEventListener("close", closeLogs);
   $("logs-copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(logsBody.textContent || ""); } catch (_) {}
+    const btn = $("logs-copy");
+    try {
+      await navigator.clipboard.writeText(logsBody.textContent || "");
+      btn.textContent = "Copied";
+    } catch (_) {
+      btn.textContent = "Failed";
+    }
+    setTimeout(() => { btn.textContent = "Copy"; }, 1200);
   });
 
   // Init
   applyTheme(settings.theme);
   themeSelect.value = settings.theme;
+  setSidebarCollapsed(!!settings.collapsed);
   renderSidebar();
   renderMessages();
   resolveApiBase().then(refreshModels);

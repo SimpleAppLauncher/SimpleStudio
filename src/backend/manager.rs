@@ -293,10 +293,47 @@ pub fn shutdown() {
 mod tests {
     use super::*;
     use crate::backend::{current_llama, set_llama};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::SystemTime;
 
     fn reset() {
         super::shutdown();
+    }
+
+    static TEST_HOME_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    /// Redirect `HOME` for the duration of one test so `AppSettings::save`
+    /// can never overwrite the developer's real settings file.
+    struct TestHome {
+        previous: Option<OsString>,
+        dir: PathBuf,
+    }
+
+    impl TestHome {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "simplestudio-manager-home-{}-{}",
+                std::process::id(),
+                TEST_HOME_COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create test HOME");
+            let previous = std::env::var_os("HOME");
+            std::env::set_var("HOME", &dir);
+            Self { previous, dir }
+        }
+    }
+
+    impl Drop for TestHome {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(home) => std::env::set_var("HOME", home),
+                None => std::env::remove_var("HOME"),
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 
     #[test]
@@ -306,7 +343,26 @@ mod tests {
     }
 
     #[test]
+    fn test_home_guard_redirects_settings_writes() {
+        let _guard = PM_REAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let _home = TestHome::new();
+        let path = AppSettings::path().expect("settings path");
+        assert!(
+            path.to_string_lossy()
+                .contains("simplestudio-manager-home-"),
+            "test settings must stay inside the temporary HOME: {}",
+            path.display()
+        );
+    }
+
+    #[test]
     fn record_start_tracks_backend_details() {
+        let _guard = PM_REAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let _home = TestHome::new();
         reset();
         let mut manager = ProcessManager::new();
         manager.record_start("llama", "/tmp/models/model.gguf", 1245);
@@ -339,14 +395,13 @@ mod tests {
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         reset();
-        let original = AppSettings::load();
+        let _home = TestHome::new();
         let mut settings = AppSettings::default();
         settings.llama_server_path = None;
         settings.save().expect("save settings without binary");
         let mut manager = ProcessManager::new();
         let err = manager.start("/tmp/models/model.gguf").await.unwrap_err();
         assert!(err.to_string().contains("llama_server_path"));
-        original.save().expect("restore settings");
     }
 
     #[test]
@@ -398,7 +453,6 @@ mod tests {
     // ------------------------------------------------------------------
 
     use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     /// Write a small Python HTTP server that answers 200 on `/health` and
@@ -444,15 +498,13 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             .port()
     }
 
-    /// Save test settings pointing at the fake backend and return the
-    /// original settings for restoration by the caller.
-    fn save_test_settings(fake_backend: &str, port: u16) -> AppSettings {
-        let original = AppSettings::load();
+    /// Save test settings pointing at the fake backend. Callers must hold a
+    /// `TestHome` guard so this never reaches the real settings file.
+    fn save_test_settings(fake_backend: &str, port: u16) {
         let mut settings = AppSettings::default();
         settings.llama_server_path = Some(fake_backend.to_string());
         settings.llama_port = port;
         settings.save().expect("save manager test settings");
-        original
     }
 
     /// Real PID lookup via `ps`: count lines whose command contains `needle`.
@@ -510,10 +562,11 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         reset();
+        let _home = TestHome::new();
         let script = std::env::temp_dir().join("litesudio-pm-fake-backend.py");
         write_fake_backend(&script);
         let port = free_port();
-        let original = save_test_settings(&script.display().to_string(), port);
+        save_test_settings(&script.display().to_string(), port);
         let model = model_path_for_test();
 
         let info = super::start(&model.display().to_string())
@@ -563,8 +616,6 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             ) == 0),
             "ps should show no fake backend process after stop"
         );
-
-        let _ = original.save();
     }
 
     #[tokio::test]
@@ -573,10 +624,11 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         reset();
+        let _home = TestHome::new();
         let script = std::env::temp_dir().join("litesudio-pm-fake-backend.py");
         write_fake_backend(&script);
         let port = free_port();
-        let original = save_test_settings(&script.display().to_string(), port);
+        save_test_settings(&script.display().to_string(), port);
 
         let info = super::start(&model_path_for_test().display().to_string())
             .await
@@ -601,6 +653,5 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
         );
 
         super::stop("llama").ok();
-        let _ = original.save();
     }
 }

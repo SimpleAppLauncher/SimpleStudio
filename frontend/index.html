@@ -28,10 +28,11 @@
 
       <main id="main">
         <header id="topbar">
-          <select id="model-select" title="Model"><option value="">No models</option></select>
+          <button id="open-sidebar" class="icon-btn" title="Open sidebar" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="true" hidden>☰</button>
+          <select id="model-select" title="Model" aria-label="Model"><option value="">No models</option></select>
           <button id="model-action" class="pill-btn" title="Load or stop the selected model">Load</button>
           <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
-          <span id="server-status" data-ok="false">Connecting…</span>
+          <span id="server-status" role="status" aria-live="polite" data-ok="false">Connecting…</span>
         </header>
 
         <section id="messages" aria-live="polite"></section>
@@ -47,9 +48,9 @@
       </main>
     </div>
 
-    <dialog id="logs-dialog">
+    <dialog id="logs-dialog" aria-labelledby="logs-title">
       <div class="logs-head">
-        <h2>Logs</h2>
+        <h2 id="logs-title">Logs</h2>
         <span class="hint">newest last</span>
         <button type="button" id="logs-copy">Copy</button>
         <button type="button" id="logs-close">Close</button>
@@ -57,9 +58,9 @@
       <pre id="logs-body"></pre>
     </dialog>
 
-    <dialog id="settings-dialog">
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
       <form id="settings-form">
-        <h2>Settings</h2>
+        <h2 id="settings-title">Settings</h2>
         <label class="field">llama-server path
           <input id="set-llama-path" type="text" spellcheck="false" placeholder="/path/to/llama-server" />
         </label>
@@ -81,7 +82,8 @@
           <input id="set-server-port" type="number" min="1" max="65535" />
         </label>
         <p class="hint">API port changes apply after restarting SimpleStudio.</p>
-        <label class="check"><input id="set-autostart" type="checkbox" /> Start the last loaded model on launch</label>
+        <label class="check"><input id="set-autostart" type="checkbox" /> Start the last loaded llama.cpp model on launch</label>
+        <label class="check"><input id="set-auto-start-mlx" type="checkbox" /> Start the last loaded MLX model on launch</label>
         <p id="settings-error" class="error" hidden></p>
         <div class="actions">
           <button type="button" id="settings-cancel">Cancel</button>

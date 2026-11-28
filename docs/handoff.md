@@ -239,3 +239,45 @@ Known:
   pinned in `docs/backlog.md`.
 - 27B Ternary Bonsai is marked runnable but unverified; Inkling remains unsupported.
 - UI visual redesign is still deferred by user request.
+
+## S6 — 2026-11-28 (UI audit fixes and real settings recovery)
+
+Done:
+- Recovered the real settings file after tests had pointed `llama_server_path` at the
+  fake Python backend. The app now loads LFM3 through the real llama-server again.
+- Fixed test isolation: manager tests redirect `HOME` to a unique temp directory and
+  serialize settings-reading tests; real settings are verified unchanged after a run.
+- GGUF runnability now checks that `llama_server_path` points at an existing file.
+  Without it, Load is disabled with a Settings hint instead of failing later.
+- `/api/models/unload` now returns 500 `{code:"stop_failed"}` when the engine cannot be
+  stopped; it no longer claims success.
+- External Markdown links are intercepted and opened through a validated `open_url`
+  Tauri command (http/https only, macOS `open`); the webview no longer navigates away.
+- Chat HTTP errors are translated into actionable text (e.g. check the configured
+  engine in Settings) instead of only `HTTP 501`.
+- Reasoning is persisted with chats; localStorage quota failures are surfaced.
+- Sidebar can be reopened after collapsing; collapsed state persists.
+- Logs no longer force-scroll to the bottom; Copy has Copied/Failed feedback.
+- MLX auto-start checkbox added; empty streams show feedback; unload failures are shown.
+- App-like CSS: chrome is not selectable/draggable; messages and inputs remain selectable.
+- Stop/model action is disabled while a response is streaming.
+- Accessibility: focus-visible outlines, model select label, status `aria-live`, dialog
+  labels.
+- UI audit report (30 findings) delivered; visual redesign remains deliberately pinned.
+
+Tests:
+- `cargo test`: 51 lib + 1 bin + 26 integration, 0 failures.
+- `node --test frontend/app_test.mjs frontend/markdown_test.mjs`: 21 app + 8 Markdown.
+- `tests/frontend_real.sh`: PASS.
+- Real E2E: app launched on 127.0.0.1:1234; loaded LFM3-1.7B; chat returned HTTP 200
+  through the app proxy. (Response was reasoning-only because `max_tokens` was 24.)
+- Mutation checks (each failed its test, then restored): GGUF binary gate, unload error
+  status, external URL allow-list, test HOME redirect, sidebar restore, logs scroll,
+  unload `res.ok`, error mapping, reasoning persistence, localStorage warning.
+
+Known still open:
+- No API auth/Origin/Host validation; settings API can still change the engine path.
+- UI visual redesign, model rescan, load progress/cancel, settings active-engine warning,
+  chat ordering/delete/rename, image pipeline, native shortcuts, error boundary.
+- Real Tauri CSP and external-link behavior not manually clicked through.
+- See `docs/backlog.md`.
