@@ -15,7 +15,8 @@ first beta, which means it works, but rough edges are expected.
 
 ![SimpleStudio screenshot](docs/screenshot.png)
 
-> The image above is a placeholder. A real screenshot will replace it soon.
+> The image above is a placeholder. To use a real screenshot, replace
+> `docs/screenshot.png` with your image (1600×1000 works well) and commit it.
 
 ---
 
@@ -37,7 +38,8 @@ cheapest way to help other people find it.
 
 ## Install
 
-Download the latest build from the **Releases** page:
+Download the latest build from the
+[**Releases**](https://github.com/Giathinh1234/SimpleStudio/releases) page:
 
 - **DMG** — open it, drag `SimpleStudio.app` into `Applications`.
 - **PKG** — double-click it and follow the installer.

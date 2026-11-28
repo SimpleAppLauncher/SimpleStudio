@@ -61,7 +61,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 IDENTITY="${CODESIGN_IDENTITY:--}"
-codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+if [[ "$IDENTITY" == "-" ]]; then
+  codesign --force --sign - --timestamp=none "$APP"
+else
+  codesign --force --sign "$IDENTITY" --options runtime --timestamp "$APP"
+fi
 codesign --verify --strict --verbose=2 "$APP"
 
 # DMG: app plus an Applications shortcut for drag-and-drop install.
