@@ -32,7 +32,7 @@ Requirements:
 - Node.js (only for the frontend tests)
 
 ```sh
-git clone https://github.com/Giathinh1234/SimpleStudio.git
+git clone https://github.com/SimpleAppLauncher/SimpleStudio.git
 cd SimpleStudio
 cargo build
 cargo run

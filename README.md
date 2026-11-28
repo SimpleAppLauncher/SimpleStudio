@@ -39,7 +39,7 @@ cheapest way to help other people find it.
 ## Install
 
 Download the latest build from the
-[**Releases**](https://github.com/Giathinh1234/SimpleStudio/releases) page:
+[**Releases**](https://github.com/SimpleAppLauncher/SimpleStudio/releases) page:
 
 - **DMG** — open it, drag `SimpleStudio.app` into `Applications`.
 - **PKG** — double-click it and follow the installer.
@@ -133,7 +133,7 @@ curl http://127.0.0.1:1234/v1/chat/completions \
 You need macOS, the Xcode Command Line Tools, and Rust.
 
 ```sh
-git clone https://github.com/Giathinh1234/SimpleStudio.git
+git clone https://github.com/SimpleAppLauncher/SimpleStudio.git
 cd SimpleStudio
 cargo build --release
 ./scripts/build_macos_release.sh

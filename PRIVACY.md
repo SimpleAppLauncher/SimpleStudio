@@ -2,7 +2,7 @@
 
 Version: 0.1.0 · Effective date: November 28, 2026
 
-This notice is for SimpleStudio. "We" means the people who make the app. "You" means the person using it. We wrote this in plain words. If a word is not clear, open an issue at https://github.com/Giathinh1234/SimpleStudio/issues.
+This notice is for SimpleStudio. "We" means the people who make the app. "You" means the person using it. We wrote this in plain words. If a word is not clear, open an issue at https://github.com/SimpleAppLauncher/SimpleStudio/issues.
 
 ## What the app does
 
@@ -68,7 +68,7 @@ This app is not for medical, legal, money, or emergency help. Do not use it to m
 
 The app and its parts belong to their owners. The name SimpleStudio and its look may be protected. This notice does not grant any license and makes no legal promise.
 
-Questions? Open an issue at https://github.com/Giathinh1234/SimpleStudio/issues.
+Questions? Open an issue at https://github.com/SimpleAppLauncher/SimpleStudio/issues.
 
 ## Version and changes
 
