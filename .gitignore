@@ -98,3 +98,7 @@ node_modules/
 *.swp
 *.swo
 *~
+
+# Release staging and generated icon intermediates
+dist/
+icons/icon.iconset/

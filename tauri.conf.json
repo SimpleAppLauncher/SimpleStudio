@@ -23,7 +23,15 @@
     }
   },
   "bundle": {
-    "active": false,
-    "icon": []
+    "active": true,
+    "targets": ["app", "dmg"],
+    "icon": ["icons/icon.icns"],
+    "copyright": "Copyright © 2026 SimpleStudio contributors",
+    "category": "DeveloperTool",
+    "shortDescription": "A lightweight local LLM studio for macOS",
+    "longDescription": "SimpleStudio runs local GGUF and MLX models on Apple Silicon and keeps every prompt on your Mac.",
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
   }
 }
