@@ -80,6 +80,7 @@ pub fn start_background_server(settings: &AppSettings) -> std::io::Result<u16> {
 
 pub fn router() -> Router {
     Router::new()
+        .merge(super::ui::router())
         .route("/api/models", get(api_models))
         .route("/api/models/load", post(load_model))
         .route("/api/models/unload", post(unload_model))

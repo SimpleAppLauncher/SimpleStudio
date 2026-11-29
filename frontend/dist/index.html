@@ -1,98 +1,25 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>SimpleStudio</title>
-    <link rel="stylesheet" href="/app.css" />
-  </head>
-  <body>
-    <div id="app">
-      <aside id="sidebar">
-        <div class="sidebar-head">
-          <div class="brand">SimpleStudio</div>
-          <button id="toggle-sidebar" class="icon-btn" title="Toggle sidebar" aria-label="Toggle sidebar">☰</button>
-        </div>
-        <button id="new-chat" class="new-chat">+ New Chat</button>
-        <div id="chat-list" class="chat-list"></div>
-        <div class="sidebar-foot">
-          <span>Theme</span>
-          <select id="theme-select">
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
-            <option value="auto">Auto</option>
-          </select>
-          <button id="logs-btn" class="icon-btn" title="Engine logs" aria-label="Engine logs">Logs</button>
-        </div>
-      </aside>
-
-      <main id="main">
-        <header id="topbar">
-          <button id="open-sidebar" class="icon-btn" title="Open sidebar" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="true" hidden>☰</button>
-          <select id="model-select" title="Model" aria-label="Model"><option value="">No models</option></select>
-          <button id="model-action" class="pill-btn" title="Load or stop the selected model">Load</button>
-          <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
-          <span id="server-status" role="status" aria-live="polite" data-ok="false">Connecting…</span>
-        </header>
-
-        <section id="messages" aria-live="polite"></section>
-
-        <form id="chat-form" class="composer">
-          <input type="file" id="image-input" accept="image/*" multiple hidden />
-          <button type="button" id="attach-btn" class="icon-btn" title="Image input arrives in a later session" aria-label="Attach image" hidden>📎</button>
-          <textarea id="message-input" rows="1" placeholder="Message the model…" autocomplete="off"></textarea>
-          <button type="submit" id="send-btn" class="icon-btn primary" title="Send" aria-label="Send">➤</button>
-          <button type="button" id="stop-btn" class="icon-btn" title="Stop generating" aria-label="Stop generating" hidden>■</button>
-          <div id="attach-preview" class="attach-preview" hidden></div>
-        </form>
-      </main>
-    </div>
-
-    <dialog id="logs-dialog" aria-labelledby="logs-title">
-      <div class="logs-head">
-        <h2 id="logs-title">Logs</h2>
-        <span class="hint">newest last</span>
-        <button type="button" id="logs-copy">Copy</button>
-        <button type="button" id="logs-close">Close</button>
-      </div>
-      <pre id="logs-body"></pre>
-    </dialog>
-
-    <dialog id="settings-dialog" aria-labelledby="settings-title">
-      <form id="settings-form">
-        <h2 id="settings-title">Settings</h2>
-        <label class="field">llama-server path
-          <input id="set-llama-path" type="text" spellcheck="false" placeholder="/path/to/llama-server" />
-        </label>
-        <div class="field-row">
-          <label class="field">llama port
-            <input id="set-llama-port" type="number" min="1" max="65535" />
-          </label>
-          <label class="field">Threads
-            <input id="set-threads" type="number" min="1" max="256" />
-          </label>
-        </div>
-        <label class="field">MLX Python path
-          <input id="set-mlx-python" type="text" spellcheck="false" placeholder="~/.simple-studio/mlx-venv/bin/python" />
-        </label>
-        <label class="field">MLX port
-          <input id="set-mlx-port" type="number" min="1" max="65535" />
-        </label>
-        <label class="field">API port
-          <input id="set-server-port" type="number" min="1" max="65535" />
-        </label>
-        <p class="hint">API port changes apply after restarting SimpleStudio.</p>
-        <label class="check"><input id="set-autostart" type="checkbox" /> Start the last loaded llama.cpp model on launch</label>
-        <label class="check"><input id="set-auto-start-mlx" type="checkbox" /> Start the last loaded MLX model on launch</label>
-        <p id="settings-error" class="error" hidden></p>
-        <div class="actions">
-          <button type="button" id="settings-cancel">Cancel</button>
-          <button type="submit" class="primary">Save</button>
-        </div>
-      </form>
-    </dialog>
-
-    <script src="/markdown.js"></script>
-    <script src="/app.js"></script>
-  </body>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SimpleStudio</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f7f4ef; --text: #191817; --muted: #6b6560; --accent: #d97757; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #191817; --text: #f4efe8; --muted: #b2aaa1; --accent: #e28a6c; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, sans-serif; }
+    main { max-width: 420px; padding: 32px; text-align: center; }
+    .mark { width: 44px; height: 44px; margin: 0 auto 18px; display: grid; place-items: center; border-radius: 12px; background: var(--accent); color: #fff; font-family: "New York", Georgia, serif; font-size: 25px; }
+    h1 { margin: 0 0 8px; font-family: "New York", Georgia, serif; font-size: 26px; font-weight: 500; letter-spacing: -0.03em; }
+    p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark">S</div>
+    <h1>Starting SimpleStudio</h1>
+    <p>The local Rust UI is opening. If this stays here, check the app logs.</p>
+  </main>
+</body>
 </html>

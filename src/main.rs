@@ -1,4 +1,5 @@
 use simple_studio::{api, backend, logs, settings::AppSettings, single_instance};
+use tauri::Manager;
 
 #[tauri::command]
 fn get_settings() -> AppSettings {
@@ -107,7 +108,7 @@ fn main() {
             stop_mlx,
             open_url
         ])
-        .setup(|_app| {
+        .setup(|app| {
             let settings = AppSettings::load();
             // Persist logs across crashes/force-quits. Best-effort: a failure
             // here must not stop the app from starting.
@@ -128,7 +129,19 @@ fn main() {
             }
             logs::push("app", "SimpleStudio started");
             match api::server::start_background_server(&settings) {
-                Ok(port) => println!("SimpleStudio API listening on 127.0.0.1:{port}"),
+                Ok(port) => {
+                    println!("SimpleStudio UI listening on 127.0.0.1:{port}");
+                    if let Some(window) = app.get_webview_window("main") {
+                        match tauri::Url::parse(&format!("http://127.0.0.1:{port}/")) {
+                            Ok(url) => {
+                                if let Err(err) = window.navigate(url) {
+                                    eprintln!("SimpleStudio could not open its local UI: {err}");
+                                }
+                            }
+                            Err(err) => eprintln!("SimpleStudio built an invalid UI URL: {err}"),
+                        }
+                    }
+                }
                 Err(err) => eprintln!("SimpleStudio API failed to start: {err}"),
             }
             // Phase 7: auto-start the llama backend from settings when enabled.

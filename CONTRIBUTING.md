@@ -13,7 +13,7 @@ genuinely needs help. You do not need to be an expert to contribute.
 - **Improve the UI.** The app works, but it is still rough. Layout, spacing,
   typography, empty states, and accessibility all need attention.
 - **Write docs.** Setup guides, troubleshooting, model notes, screenshots.
-- **Add tests.** Rust tests, frontend tests, and real end-to-end checks.
+- **Add tests.** Rust tests, HTTP contract tests, and real end-to-end checks.
 - **Help with packaging.** Signing, notarization, CI, and release automation.
 - **Add a backend.** Ollama, vLLM, or a cleaner abstraction over llama.cpp and
   MLX. The current two backends are separate implementations; unifying them is
@@ -29,7 +29,6 @@ Requirements:
 - macOS 11 or later (Apple Silicon)
 - Xcode Command Line Tools
 - Rust (stable)
-- Node.js (only for the frontend tests)
 
 ```sh
 git clone https://github.com/SimpleAppLauncher/SimpleStudio.git
@@ -38,20 +37,15 @@ cargo build
 cargo run
 ```
 
-The Rust host embeds `frontend/dist/` at compile time. After changing
-`frontend/index.html`, `frontend/app.js`, `frontend/app.css`, or
-`frontend/markdown.js`, copy the changed file into `frontend/dist/` before
-rebuilding:
-
-```sh
-cp frontend/index.html frontend/app.css frontend/app.js frontend/markdown.js frontend/dist/
-```
+The UI is rendered by the Rust server in `src/api/ui.rs` with styles in
+`src/api/ui.css`. `frontend/dist/` only holds the tiny no-JS loading page that
+Tauri shows until the server is ready. There is no client-side JavaScript to
+build or sync.
 
 ## Tests
 
 ```sh
 cargo test
-node --test frontend/app_test.mjs frontend/markdown_test.mjs
 sh tests/frontend_real.sh
 ```
 
@@ -65,7 +59,7 @@ Before sending a pull request:
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
-node --test frontend/app_test.mjs frontend/markdown_test.mjs
+sh tests/frontend_real.sh
 ```
 
 ## Building a release

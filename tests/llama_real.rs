@@ -3,6 +3,7 @@
 use std::net::TcpListener;
 
 use simple_studio::backend::llama::{build_args, LlamaCppAdapter};
+use simple_studio::models;
 use simple_studio::settings::AppSettings;
 
 fn free_port() -> u16 {
@@ -43,11 +44,15 @@ async fn adapter_spawns_and_serves_real_gguf() {
     );
 
     let binary = healthy_gguf();
-    let model = "/Users/giathinh/.lmstudio/models/LiquidAI/LFM3-1.7B-GGUF/LFM3-1.7B-Q8_0.gguf";
-    assert!(std::fs::metadata(model).is_ok(), "real GGUF exists");
+    let model = models::model_views()
+        .into_iter()
+        .filter(|view| view.format == "gguf" && view.runnable)
+        .filter_map(|view| view.weights_path)
+        .find(|path| path.ends_with(".gguf") && std::path::Path::new(path).is_file())
+        .expect("a runnable real GGUF exists in the local inventory");
 
     let port = free_port();
-    let adapter = LlamaCppAdapter::spawn(binary, port, 4, model.to_string())
+    let adapter = LlamaCppAdapter::spawn(binary, port, 4, model)
         .await
         .expect("spawn real llama-server");
 

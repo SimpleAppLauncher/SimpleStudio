@@ -7,8 +7,9 @@ machine. It uses [llama.cpp](https://github.com/ggml-org/llama.cpp) for GGUF
 models and [MLX](https://github.com/ml-explore/mlx) for MLX models, then gives
 you a small chat window and a local OpenAI-compatible API.
 
-Built with Tauri 2 and the system WKWebView. No bundled Chromium, no Electron,
-no Node runtime, no account, no telemetry.
+Built with Tauri 2 and the system WKWebView. The interface is rendered by the
+Rust server as plain HTML and CSS: **no client-side JavaScript**, no bundled
+Chromium, no Electron, no Node runtime, no account, no telemetry.
 
 **Status: v0.0.1 — Alpha.** Everything before v0.1 is alpha. v0.1.0 will be
 the first beta. It works, but rough edges are expected.
@@ -82,15 +83,21 @@ you already have.
 
 ## First run
 
-1. Open **Settings** (the gear icon).
-2. Set the path to your `llama-server` binary.
+1. The first launch asks whether you are a **non-technical Mac user** or a
+   **developer**. This only changes labels and how much engine detail is shown;
+   you can change it later in **Settings**.
+2. Open **Settings** and set the path to your `llama-server` binary.
    - If you use LM Studio, it is usually under
      `~/.lmstudio/llama/llama-*/llama-server`.
    - Otherwise, build or download llama.cpp and point at its `llama-server`.
 3. Set your model directory. The default is `~/.lmstudio/models`.
-4. Pick a model from the dropdown, click **Load**, and start chatting.
+4. Pick a model from the model panel, click **Load**, and start chatting.
 5. Optional: for MLX models, set the path to a Python executable that has
    `mlx-lm` installed, then choose an MLX model.
+
+The UI is plain server-rendered HTML and CSS. Each action submits a form and
+the Rust server renders the next page. There is no client-side JavaScript, no
+streaming in this build, and one in-memory conversation at a time.
 
 Settings and chats stay on your Mac:
 
@@ -148,15 +155,14 @@ For development:
 cargo run
 ```
 
-The frontend lives in `frontend/`; `frontend/dist/` is what the binary embeds.
-After editing frontend source, copy the changed files into `frontend/dist/`
-before rebuilding, or use the existing sync step in your workflow.
+The UI lives in `src/api/ui.rs` and `src/api/ui.css` and is rendered by the
+axum server. `frontend/dist/` only contains the tiny no-JS loading page that
+Tauri shows until the local server is ready.
 
 Run the tests:
 
 ```sh
 cargo test
-node --test frontend/app_test.mjs frontend/markdown_test.mjs
 sh tests/frontend_real.sh
 ```
 
@@ -166,9 +172,10 @@ sh tests/frontend_real.sh
 
 - Local GGUF chat through llama.cpp
 - Local MLX chat through `mlx-lm`
-- Streaming responses
-- Multiple chats, stored locally
-- Theme switching (dark / light / auto)
+- First-run onboarding for non-technical users and developers
+- Server-rendered HTML/CSS interface with no client-side JavaScript
+- Model load and stop controls
+- Theme setting (system / light / dark)
 - Engine logs in the app
 - Local OpenAI-compatible API
 - Settings for engine paths, ports, and threads
@@ -176,6 +183,8 @@ sh tests/frontend_real.sh
 ## Known limitations
 
 - The build is not notarized, so Gatekeeper needs a manual override.
+- No streaming responses in the no-JS UI yet.
+- One in-memory conversation at a time; chat history is not persisted yet.
 - No auto-update yet.
 - No built-in model downloader. Bring your own model files.
 - GGUF architecture support is pinned to the llama.cpp build the app targets.
@@ -188,7 +197,8 @@ sh tests/frontend_real.sh
 ## Roadmap
 
 - Signed and notarized releases
-- A first-run setup wizard
+- Streaming without reintroducing client-side JavaScript
+- Persistent conversations
 - Model download and rescan
 - A proper backend abstraction so new engines are not copy-paste
 - Better chat management (rename, delete, export)

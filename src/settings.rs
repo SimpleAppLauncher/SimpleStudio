@@ -43,6 +43,16 @@ pub struct AppSettings {
     /// Model directory the last successful MLX start used; feeds auto-start.
     #[serde(default)]
     pub last_mlx_model_path: Option<String>,
+    /// `developer`, `nontechnical`, or `unset`. Chosen once during onboarding.
+    #[serde(default = "default_user_kind")]
+    pub user_kind: String,
+    /// Whether the first-run setup has been completed or explicitly skipped.
+    #[serde(default)]
+    pub onboarded: bool,
+}
+
+fn default_user_kind() -> String {
+    "unset".to_string()
 }
 
 impl Default for AppSettings {
@@ -63,6 +73,8 @@ impl Default for AppSettings {
             mlx_port: 1246,
             auto_start_mlx: false,
             last_mlx_model_path: None,
+            user_kind: default_user_kind(),
+            onboarded: false,
         }
     }
 }
@@ -313,6 +325,20 @@ mod tests {
         let settings = AppSettings::default();
         assert!(!settings.auto_start_llama);
         assert!(settings.last_llama_model_path.is_none());
+    }
+
+    #[test]
+    fn a_new_install_has_not_completed_onboarding() {
+        let settings = AppSettings::default();
+        assert!(!settings.onboarded);
+        assert_eq!(settings.user_kind, "unset");
+    }
+
+    #[test]
+    fn old_settings_files_gain_onboarding_defaults() {
+        let settings: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert!(!settings.onboarded);
+        assert_eq!(settings.user_kind, "unset");
     }
 
     #[test]

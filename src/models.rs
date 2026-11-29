@@ -379,13 +379,30 @@ fn view_from(model: &Value, llama_available: bool, mlx_available: bool) -> Model
         "mlx" if !path.is_empty() => Some(path.clone()),
         _ => None,
     };
-    let (runnable, reason) = runnability(
+    let (mut runnable, mut reason) = runnability(
         &format,
         arch.as_deref(),
         weights.as_deref(),
         llama_available,
         mlx_available,
     );
+    // Inventory can outlive a deleted or moved model. Do not offer a load that
+    // is guaranteed to fail just because the architecture is supported.
+    if runnable {
+        let present = match format.as_str() {
+            "gguf" => weights
+                .as_deref()
+                .is_some_and(|path| std::path::Path::new(path).is_file()),
+            "mlx" => weights
+                .as_deref()
+                .is_some_and(|path| std::path::Path::new(path).is_dir()),
+            _ => false,
+        };
+        if !present {
+            runnable = false;
+            reason = "The model file is missing from disk. Rescan your model folders.".to_string();
+        }
+    }
 
     ModelView {
         name: model
