@@ -599,8 +599,15 @@ textarea:focus {
   cursor: pointer;
 }
 
+.composer-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 26px;
+  padding: 0 34px;
+}
+
 .composer {
-  width: min(calc(100% - 68px), 760px);
+  width: min(100%, 760px);
   margin: 0 auto 24px;
   padding: 13px 14px 10px;
   border: 1px solid var(--border-strong);
@@ -623,14 +630,9 @@ textarea:focus {
 .composer-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   margin-top: 6px;
-}
-
-.composer-hint {
-  color: var(--faint);
-  font-size: 11px;
 }
 
 /* ---------- Onboarding ---------- */
@@ -819,6 +821,151 @@ textarea:focus {
   gap: 18px;
 }
 
+.model-list {
+  display: grid;
+  gap: 14px;
+  margin-top: 26px;
+}
+
+.model-card {
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 3%, transparent);
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.model-card:hover { border-color: var(--border-strong); }
+
+.model-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.model-card h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 23px;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+
+.model-meta {
+  margin: 5px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.model-blurb {
+  margin: 12px 0 16px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.model-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.fit-badge {
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.fit-badge.great {
+  border-color: color-mix(in srgb, #4f8a5b 40%, var(--border));
+  background: color-mix(in srgb, #4f8a5b 12%, transparent);
+  color: #3f7149;
+}
+
+.fit-badge.good {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.fit-badge.tight {
+  border-color: color-mix(in srgb, #b07a2a 40%, var(--border));
+  background: color-mix(in srgb, #b07a2a 10%, transparent);
+  color: #8a5c18;
+}
+
+.fit-badge.too-big {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--faint);
+}
+
+.quant-picker summary,
+.search-details summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.quant-picker summary:hover,
+.search-details summary:hover { color: var(--text); }
+
+.quant-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.quant-row { margin: 0; }
+
+.quant {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.quant:hover { border-color: var(--accent); }
+
+.quant span {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quant small {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.search-details {
+  margin-top: 34px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.search-details[open] summary { margin-bottom: 1px; }
+
+.search-details .download-panel { margin-top: 16px; }
+
 .download-form {
   display: flex;
   align-items: end;
@@ -933,6 +1080,7 @@ textarea:focus {
 @media (max-width: 980px) {
   .content { grid-template-columns: minmax(0, 1fr); }
   .inspector { display: none; }
+  .composer-wrap { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 720px) {
@@ -950,7 +1098,8 @@ textarea:focus {
   .topbar { padding: 18px; }
   .topbar-actions { display: none; }
   .content { padding: 22px 18px; }
-  .composer { width: calc(100% - 36px); margin-bottom: 18px; }
+  .composer-wrap { padding: 0 18px; }
+  .composer { width: 100%; margin-bottom: 18px; }
   .form-grid { grid-template-columns: 1fr; }
   .field.wide { grid-column: auto; }
   .log-line { grid-template-columns: 1fr; gap: 2px; }

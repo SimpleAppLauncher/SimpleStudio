@@ -9,7 +9,8 @@ genuinely needs help. You do not need to be an expert to contribute.
   the model you loaded, and the steps that led to the problem. A screenshot or
   a log excerpt is gold.
 - **Test a model or backend.** GGUF, MLX, a new architecture, a small model, a
-  huge model — all of it is useful.
+  huge model — all of it is useful. The model catalog in `src/catalog.rs` should
+  stay short and trustworthy; suggest additions with a reason.
 - **Improve the UI.** The app works, but it is still rough. Layout, spacing,
   typography, empty states, and accessibility all need attention.
 - **Write docs.** Setup guides, troubleshooting, model notes, screenshots.

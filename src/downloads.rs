@@ -74,11 +74,20 @@ fn safe_folder(value: &str) -> String {
 
 /// Fetch the GGUF files in a Hugging Face repository.
 pub async fn repo_files(repo: &str) -> Result<Vec<String>> {
+    Ok(repo_files_with_sizes(repo)
+        .await?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
+/// Fetch the GGUF files in a repository together with their sizes in bytes.
+pub async fn repo_files_with_sizes(repo: &str) -> Result<Vec<(String, u64)>> {
     let repo = repo.trim().trim_matches('/');
     if repo.is_empty() || !repo.contains('/') {
         return Err(anyhow!("Use a repository id like owner/model-GGUF"));
     }
-    let url = format!("https://huggingface.co/api/models/{repo}");
+    let url = format!("https://huggingface.co/api/models/{repo}?blobs=true");
     let response = reqwest::Client::new()
         .get(url)
         .send()
@@ -94,18 +103,22 @@ pub async fn repo_files(repo: &str) -> Result<Vec<String>> {
         .json()
         .await
         .context("invalid Hugging Face response")?;
-    let mut files: Vec<String> = value["siblings"]
+    let mut files: Vec<(String, u64)> = value["siblings"]
         .as_array()
         .map(|siblings| {
             siblings
                 .iter()
-                .filter_map(|entry| entry["rfilename"].as_str())
-                .filter(|name| name.ends_with(".gguf"))
-                .map(str::to_string)
+                .filter_map(|entry| {
+                    let name = entry["rfilename"].as_str()?;
+                    if !name.ends_with(".gguf") {
+                        return None;
+                    }
+                    Some((name.to_string(), entry["size"].as_u64().unwrap_or(0)))
+                })
                 .collect()
         })
         .unwrap_or_default();
-    files.sort();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
     if files.is_empty() {
         return Err(anyhow!("That repository has no GGUF files"));
     }

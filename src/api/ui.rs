@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 
-use crate::{backend, downloads, models, settings::AppSettings};
+use crate::{backend, catalog, downloads, models, settings::AppSettings};
 
 const CSS: &str = include_str!("ui.css");
 
@@ -113,8 +113,11 @@ async fn download_page(Query(query): Query<DownloadQuery>) -> Html<String> {
             Err(err) => error = Some(err.to_string()),
         }
     }
+    let (memory, catalog_models) = catalog::models().await;
     Html(download_html(
         &AppSettings::load(),
+        memory,
+        &catalog_models,
         query.repo.as_deref().unwrap_or(""),
         query.q.as_deref().unwrap_or(""),
         &files,
@@ -381,7 +384,6 @@ fn onboarding_page() -> String {
 </head>
 <body class="onboarding-body">
 <main class="onboarding-card">
-  <div class="brand-mark">S</div>
   <p class="eyebrow">SimpleStudio</p>
   <h1>Private AI, without the cloud.</h1>
   <p class="lede">Run a language model on your Mac. Your prompts and files stay on this machine.</p>
@@ -562,14 +564,15 @@ fn chat_page(settings: &AppSettings) -> String {
       </aside>
     </section>
 
-    <form method="post" action="/ui/chat" class="composer">
-      <label class="sr-only" for="message">Message</label>
-      <textarea id="message" name="message" rows="2" placeholder="Ask anything…" required></textarea>
-      <div class="composer-row">
-        <span class="composer-hint">Return sends in a future build · this build uses the button</span>
-        <button class="button primary" type="submit">Send</button>
-      </div>
-    </form>
+    <div class="composer-wrap">
+      <form method="post" action="/ui/chat" class="composer">
+        <label class="sr-only" for="message">Message</label>
+        <textarea id="message" name="message" rows="2" placeholder="Ask anything…" required></textarea>
+        <div class="composer-row">
+          <button class="button primary" type="submit">Send</button>
+        </div>
+      </form>
+    </div>
   </main>
 </div>
 </body>
@@ -586,6 +589,8 @@ fn chat_page(settings: &AppSettings) -> String {
 
 fn download_html(
     settings: &AppSettings,
+    memory: Option<u64>,
+    catalog_models: &[catalog::CatalogModel],
     repo: &str,
     query: &str,
     files: &[String],
@@ -619,6 +624,66 @@ fn download_html(
                 escape_html(repo),
                 escape_html(name),
                 escape_html(name)
+            )
+        })
+        .collect::<String>();
+
+    let model_cards = catalog_models
+        .iter()
+        .map(|model| {
+            let alternatives = model
+                .alternatives
+                .iter()
+                .filter(|(name, size)| name != &model.file && *size > 0)
+                .map(|(name, size)| {
+                    format!(
+                        r#"<form method="post" action="/ui/download/start" class="quant-row">
+  <input type="hidden" name="repo" value="{}">
+  <input type="hidden" name="file" value="{}">
+  <button class="quant" type="submit"><span>{}</span><small>{}</small></button>
+</form>"#,
+                        escape_html(&model.repo),
+                        escape_html(name),
+                        escape_html(name),
+                        catalog::size_label(*size)
+                    )
+                })
+                .collect::<String>();
+            let alternatives_block = if alternatives.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#"<details class="quant-picker"><summary>Other sizes</summary><div class="quant-list">{alternatives}</div></details>"#
+                )
+            };
+            format!(
+                r#"<article class="model-card">
+  <div class="model-card-head">
+    <div>
+      <h2>{name}</h2>
+      <p class="model-meta">{params} parameters · {file} · {size}</p>
+    </div>
+    <span class="fit-badge {fit_class}">{fit_label}</span>
+  </div>
+  <p class="model-blurb">{blurb}</p>
+  <div class="model-actions">
+    <form method="post" action="/ui/download/start">
+      <input type="hidden" name="repo" value="{repo}">
+      <input type="hidden" name="file" value="{file}">
+      <button class="button primary" type="submit">Download · {size}</button>
+    </form>
+    {alternatives_block}
+  </div>
+</article>"#,
+                name = escape_html(&model.name),
+                params = escape_html(&model.params),
+                file = escape_html(&model.file),
+                size = catalog::size_label(model.size),
+                fit_class = model.fit.class(),
+                fit_label = model.fit.label(),
+                blurb = escape_html(&model.blurb),
+                repo = escape_html(&model.repo),
+                alternatives_block = alternatives_block,
             )
         })
         .collect::<String>();
@@ -659,9 +724,15 @@ fn download_html(
         String::new()
     };
     let downloaded_block = if downloaded.is_empty() {
-        "<p class=\"hint\">Nothing downloaded yet.</p>".to_string()
+        "<p class=\"hint\">Nothing downloaded yet. Pick a model above.</p>".to_string()
     } else {
         format!("<ul class=\"downloaded-list\">{downloaded}</ul>")
+    };
+    let catalog_block = if model_cards.is_empty() {
+        "<p class=\"error-text\">Could not reach Hugging Face. Check your connection and reload.</p>"
+            .to_string()
+    } else {
+        model_cards
     };
 
     format!(
@@ -670,37 +741,44 @@ fn download_html(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Model downloader · SimpleStudio</title>
+<title>Models · SimpleStudio</title>
 <link rel="stylesheet" href="/ui/app.css">
 </head>
 <body class="page-body{theme_class}">
 <main class="page wide-page">
   <a class="back-link" href="/">← Back to chat</a>
-  <p class="eyebrow">Models</p>
-  <h1>Model downloader</h1>
-  <p class="lede">Search Hugging Face for GGUF models, or paste a repository id. Downloads go to your SimpleStudio app data folder.</p>
+  <p class="eyebrow">Model library</p>
+  <h1>Models for this Mac</h1>
+  <p class="lede">{memory_label} · sorted by how well each one fits. Download one, then load it from the chat screen.</p>
   {notice}
-  <section class="panel download-panel">
-    <form method="post" action="/ui/download/search" class="download-form">
-      <label class="field wide"><span>Search Hugging Face</span><input name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF"></label>
-      <button class="button primary" type="submit">Search</button>
-    </form>
-    <form method="post" action="/ui/download/search" class="download-form">
-      <label class="field wide"><span>Or paste a repository id</span><input name="repo" value="{repo}" placeholder="owner/model-GGUF"></label>
-      <button class="button" type="submit">Open repository</button>
-    </form>
-  </section>
-  {result_block}
-  {file_block}
+  <section class="model-list">{catalog_block}</section>
   <section class="download-section">
     <h2>Downloaded models</h2>
     {downloaded_block}
   </section>
+  <details class="search-details">
+    <summary>Search all of Hugging Face</summary>
+    <p class="hint">Advanced: find another GGUF repository by name or paste its id.</p>
+    <section class="panel download-panel">
+      <form method="post" action="/ui/download/search" class="download-form">
+        <label class="field wide"><span>Search Hugging Face</span><input name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF"></label>
+        <button class="button primary" type="submit">Search</button>
+      </form>
+      <form method="post" action="/ui/download/search" class="download-form">
+        <label class="field wide"><span>Or paste a repository id</span><input name="repo" value="{repo}" placeholder="owner/model-GGUF"></label>
+        <button class="button" type="submit">Open repository</button>
+      </form>
+    </section>
+    {result_block}
+    {file_block}
+  </details>
 </main>
 </body>
 </html>"#,
         theme_class = theme_class(settings),
+        memory_label = catalog::memory_label(memory),
         notice = notice,
+        catalog_block = catalog_block,
         query = escape_html(query),
         repo = escape_html(repo),
         result_block = result_block,

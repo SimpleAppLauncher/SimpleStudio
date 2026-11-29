@@ -79,9 +79,10 @@ SimpleStudio from this repository's Releases page.
   is needed
 - MLX models need a Python environment with `mlx-lm` installed
 
-SimpleStudio does **not** bundle model weights. Use **Model downloader** in the
-sidebar to search Hugging Face and download a GGUF model, or point the app at
-files you already have.
+SimpleStudio does **not** bundle model weights. Open **Model downloader** in the
+sidebar to browse a short, curated list ranked by how well each model fits your
+Mac's memory, then download one. You can also point the app at files you already
+have.
 
 ---
 
@@ -90,9 +91,11 @@ files you already have.
 1. The first launch asks whether you are a **non-technical Mac user** or a
    **developer**. This only changes labels and how much engine detail is shown;
    you can change it later in **Settings**.
-2. Open **Model downloader** in the sidebar. Search for a GGUF model, open a
-   repository, and click **Download** on a file. Models are saved under
-   `~/Library/Application Support/SimpleStudio/models/`.
+2. Open **Model downloader** in the sidebar. The page lists models suited to
+   your Mac's memory, with a recommended size for each. Click **Download**.
+   Models are saved under
+   `~/Library/Application Support/SimpleStudio/models/`. An advanced search for
+   any Hugging Face GGUF repository is available at the bottom of the page.
 3. Pick the downloaded model in the model panel and click **Load**.
 4. Start chatting. The app ships with `llama-server`, so no separate engine
    install is required.
@@ -181,7 +184,7 @@ sh tests/frontend_real.sh
 - Local MLX chat through `mlx-lm`
 - First-run onboarding for non-technical users and developers
 - Server-rendered HTML/CSS interface with no client-side JavaScript
-- Hugging Face model search and GGUF downloader
+- Curated, memory-aware model catalog with Hugging Face GGUF downloads
 - Model load and stop controls
 - Theme setting (system / light / dark)
 - Engine logs in the app

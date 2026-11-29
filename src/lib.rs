@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod backend;
+pub mod catalog;
 pub mod downloads;
 pub mod logs;
 pub mod models;

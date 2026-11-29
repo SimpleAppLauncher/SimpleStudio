@@ -35,6 +35,7 @@ grep -q 'action="/ui/model/unload"' src/api/ui.rs || { echo "FAIL: model unload 
 grep -q 'action="/ui/settings"' src/api/ui.rs || { echo "FAIL: settings form missing"; fail=1; }
 grep -q 'action="/ui/download/search"' src/api/ui.rs || { echo "FAIL: model search form missing"; fail=1; }
 grep -q 'action="/ui/download/start"' src/api/ui.rs || { echo "FAIL: model download form missing"; fail=1; }
+grep -q 'class="model-card"' src/api/ui.rs || { echo "FAIL: curated model catalog missing"; fail=1; }
 grep -q 'merge(super::ui::router())' src/api/server.rs || { echo "FAIL: UI routes not mounted"; fail=1; }
 grep -q 'window.navigate' src/main.rs || { echo "FAIL: Tauri does not navigate to the Rust UI"; fail=1; }
 
