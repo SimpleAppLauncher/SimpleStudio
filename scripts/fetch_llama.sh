@@ -5,7 +5,7 @@ set -euo pipefail
 RELEASE="b12359"
 ARCHIVE="llama-${RELEASE}-bin-macos-arm64.tar.gz"
 URL="https://github.com/ggml-org/llama.cpp/releases/download/${RELEASE}/${ARCHIVE}"
-DEST="${HOME}/.lmstudio/llama"
+DEST="${DEST:-${HOME}/.lmstudio/llama}"
 
 mkdir -p "${DEST}"
 cd "${DEST}"

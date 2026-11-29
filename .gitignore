@@ -70,6 +70,9 @@ chats/
 chat-history/
 .simple-studio/
 
+# Bundled llama.cpp runtime (fetched by scripts/build_macos_release.sh)
+assets/llama/
+
 # Model weights and local model caches (large and machine-specific)
 *.gguf
 *.safetensors
@@ -105,3 +108,4 @@ icons/icon.iconset/
 
 # Visual brainstorming companion
 .superpowers/
+docs/superpowers/

@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::{fs, path::PathBuf};
 
 use crate::backend::{self, manager};
+use crate::downloads;
 use crate::settings::AppSettings;
 
 /// llama.cpp release the app fetches and tests against.
@@ -314,6 +315,36 @@ fn runnability(
     }
 }
 
+/// Models downloaded by the in-app Hugging Face downloader.
+fn downloaded_views(llama_available: bool) -> Vec<ModelView> {
+    downloads::list()
+        .into_iter()
+        .map(|model| {
+            let exists = std::path::Path::new(&model.path).is_file();
+            let runnable = exists && llama_available;
+            let reason = if !exists {
+                "The downloaded model file is missing.".to_string()
+            } else if !llama_available {
+                "llama-server is not configured. Set llama_server_path in Settings.".to_string()
+            } else {
+                String::new()
+            };
+            ModelView {
+                name: model.name,
+                path: model.path.clone(),
+                format: "gguf".to_string(),
+                architecture: Some("downloaded".to_string()),
+                size: model.size,
+                size_human: downloads::human_size(model.size),
+                weights_path: Some(model.path),
+                runnable,
+                reason,
+                loaded: false,
+            }
+        })
+        .collect()
+}
+
 /// Every discovered model, GGUF first (those are runnable today).
 pub fn model_views() -> Vec<ModelView> {
     let inventory = read_inventory();
@@ -329,6 +360,7 @@ pub fn model_views() -> Vec<ModelView> {
                 .collect()
         })
         .unwrap_or_default();
+    views.extend(downloaded_views(llama_available));
 
     for view in &mut views {
         view.loaded = loaded.as_ref().is_some_and(|current| {
@@ -457,7 +489,7 @@ pub fn loaded_model() -> Option<LoadedModel> {
 /// `loaded_model`, which only needs the weights-path index).
 fn model_views_without_loaded(llama_available: bool, mlx_available: bool) -> Vec<ModelView> {
     let inventory = read_inventory();
-    inventory
+    let mut views: Vec<ModelView> = inventory
         .get("models")
         .and_then(Value::as_array)
         .map(|models| {
@@ -466,7 +498,9 @@ fn model_views_without_loaded(llama_available: bool, mlx_available: bool) -> Vec
                 .map(|model| view_from(model, llama_available, mlx_available))
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    views.extend(downloaded_views(llama_available));
+    views
 }
 
 pub fn find_model(name: &str) -> Option<ModelView> {

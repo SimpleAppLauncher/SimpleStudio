@@ -5,7 +5,7 @@
 
 use axum::{
     body::to_bytes,
-    extract::Form,
+    extract::{Form, Query},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 
-use crate::{backend, models, settings::AppSettings};
+use crate::{backend, downloads, models, settings::AppSettings};
 
 const CSS: &str = include_str!("ui.css");
 
@@ -35,9 +35,13 @@ pub fn router() -> Router {
         .route("/", get(index))
         .route("/ui/app.css", get(css))
         .route("/ui/onboarding", post(onboarding))
+        .route("/ui/new-chat", post(new_chat))
         .route("/ui/chat", post(send_chat))
         .route("/ui/model/load", post(load_model))
         .route("/ui/model/unload", post(unload_model))
+        .route("/ui/download", get(download_page))
+        .route("/ui/download/search", post(download_search))
+        .route("/ui/download/start", post(download_start))
         .route("/ui/settings", get(settings_page).post(save_settings))
         .route("/ui/logs", get(logs_page))
 }
@@ -71,6 +75,103 @@ async fn onboarding(Form(form): Form<OnboardingForm>) -> Redirect {
     settings.onboarded = true;
     let _ = settings.save();
     Redirect::to("/")
+}
+
+async fn new_chat() -> Redirect {
+    chat_history()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .clear();
+    Redirect::to("/")
+}
+
+#[derive(Debug, Deserialize)]
+struct DownloadQuery {
+    repo: Option<String>,
+    q: Option<String>,
+    done: Option<String>,
+    error: Option<String>,
+}
+
+async fn download_page(Query(query): Query<DownloadQuery>) -> Html<String> {
+    let mut files = Vec::new();
+    let mut results = Vec::new();
+    let mut error = query.error;
+    if let Some(repo) = query
+        .repo
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        match downloads::repo_files(repo).await {
+            Ok(found) => files = found,
+            Err(err) => error = Some(err.to_string()),
+        }
+    }
+    if let Some(q) = query.q.as_deref().filter(|value| !value.trim().is_empty()) {
+        match downloads::search(q).await {
+            Ok(found) => results = found,
+            Err(err) => error = Some(err.to_string()),
+        }
+    }
+    Html(download_html(
+        &AppSettings::load(),
+        query.repo.as_deref().unwrap_or(""),
+        query.q.as_deref().unwrap_or(""),
+        &files,
+        &results,
+        query.done.is_some(),
+        error.as_deref(),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct DownloadSearchForm {
+    q: Option<String>,
+    repo: Option<String>,
+}
+
+async fn download_search(Form(form): Form<DownloadSearchForm>) -> Redirect {
+    if let Some(repo) = form
+        .repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        return Redirect::to(&format!("/ui/download?repo={}", encode_component(repo)));
+    }
+    let q = form.q.as_deref().unwrap_or("").trim();
+    Redirect::to(&format!("/ui/download?q={}", encode_component(q)))
+}
+
+#[derive(Debug, Deserialize)]
+struct DownloadStartForm {
+    repo: String,
+    file: String,
+}
+
+async fn download_start(Form(form): Form<DownloadStartForm>) -> Redirect {
+    match downloads::download(&form.repo, &form.file).await {
+        Ok(model) => Redirect::to(&format!(
+            "/ui/download?done={}",
+            encode_component(&model.name)
+        )),
+        Err(err) => Redirect::to(&format!(
+            "/ui/download?error={}",
+            encode_component(&err.to_string())
+        )),
+    }
+}
+
+fn encode_component(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 #[derive(Debug, Deserialize)]
@@ -385,21 +486,20 @@ fn chat_page(settings: &AppSettings) -> String {
         .collect::<String>();
 
     let empty_state = if messages.is_empty() {
-        format!(
-            r#"<section class="empty-state">
-  <p class="eyebrow">Ready when you are</p>
+        r#"<section class="empty-state">
   <h1>What do you want to work on?</h1>
   <p>Ask a question, draft something, or paste text you want help with. Everything stays on this Mac.</p>
   <div class="suggestions">
-    <span>Summarize a document</span>
-    <span>Explain this code</span>
-    <span>Draft an email</span>
+    <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Summarize this document: "><button class="suggestion" type="submit">Summarize a document</button></form>
+    <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Explain this code: "><button class="suggestion" type="submit">Explain this code</button></form>
+    <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Draft an email about "><button class="suggestion" type="submit">Draft an email</button></form>
   </div>
 </section>"#
-        )
+            .to_string()
     } else {
         String::new()
     };
+    let empty_class = if messages.is_empty() { " empty" } else { "" };
 
     let developer_note = if settings.user_kind == "developer" {
         r#"<a class="side-link" href="/ui/settings">Engine &amp; ports</a>
@@ -417,20 +517,19 @@ fn chat_page(settings: &AppSettings) -> String {
 <title>SimpleStudio</title>
 <link rel="stylesheet" href="/ui/app.css">
 </head>
-<body class="{theme_class}">
+<body class="app-body {theme_class}">
 <div class="app-shell">
   <aside class="sidebar">
-    <div class="brand"><span class="brand-mark small">S</span><span>SimpleStudio</span></div>
-    <a class="new-chat" href="/">＋ New chat</a>
+    <div class="brand"><span>SimpleStudio</span></div>
+    <form method="post" action="/ui/new-chat" class="new-chat-form">
+      <button class="new-chat" type="submit">＋ New chat</button>
+    </form>
     <nav class="side-nav" aria-label="Workspace">
       <span class="side-label">Workspace</span>
       <a class="side-link active" href="/">Chat</a>
-      <a class="side-link" href="/ui/settings">Settings</a>
+      <a class="side-link" href="/ui/download">Model downloader</a>
     </nav>
     <div class="side-spacer"></div>
-    <div class="side-meta">
-      <span class="privacy-dot"></span> Local only
-    </div>
     <div class="side-links">{developer_note}</div>
   </aside>
 
@@ -446,7 +545,7 @@ fn chat_page(settings: &AppSettings) -> String {
     </header>
 
     <section class="content">
-      <div class="chat-column">
+      <div class="chat-column{empty_class}">
         {empty_state}
         <div class="messages" aria-live="polite">{messages}</div>
       </div>
@@ -459,10 +558,7 @@ fn chat_page(settings: &AppSettings) -> String {
           </label>
           <button class="button primary" type="submit">Load model</button>
         </form>
-        <p class="hint">Models are discovered from your local model folders. Nothing is downloaded automatically.</p>
-        <hr>
-        <p class="eyebrow">How this works</p>
-        <p class="hint">This version has no JavaScript. Each action reloads the page and is handled by Rust.</p>
+        <a class="side-link download-link" href="/ui/download">Get more models →</a>
       </aside>
     </section>
 
@@ -481,9 +577,135 @@ fn chat_page(settings: &AppSettings) -> String {
         developer_note = developer_note,
         loaded_block = loaded_block,
         empty_state = empty_state,
+        empty_class = empty_class,
         messages = messages,
         model_options = model_options,
         theme_class = theme_class(settings),
+    )
+}
+
+fn download_html(
+    settings: &AppSettings,
+    repo: &str,
+    query: &str,
+    files: &[String],
+    results: &[String],
+    done: bool,
+    error: Option<&str>,
+) -> String {
+    let result_rows = results
+        .iter()
+        .map(|name| {
+            format!(
+                r#"<form method="post" action="/ui/download/search" class="result-row">
+  <input type="hidden" name="repo" value="{}">
+  <button class="result" type="submit"><span>{}</span><small>View GGUF files →</small></button>
+</form>"#,
+                escape_html(name),
+                escape_html(name)
+            )
+        })
+        .collect::<String>();
+
+    let file_rows = files
+        .iter()
+        .map(|name| {
+            format!(
+                r#"<form method="post" action="/ui/download/start" class="result-row">
+  <input type="hidden" name="repo" value="{}">
+  <input type="hidden" name="file" value="{}">
+  <button class="result download-result" type="submit"><span>{}</span><small>Download</small></button>
+</form>"#,
+                escape_html(repo),
+                escape_html(name),
+                escape_html(name)
+            )
+        })
+        .collect::<String>();
+
+    let downloaded = downloads::list()
+        .iter()
+        .map(|model| {
+            format!(
+                "<li><span>{}</span><small>{}</small></li>",
+                escape_html(&model.name),
+                downloads::human_size(model.size)
+            )
+        })
+        .collect::<String>();
+
+    let notice = if let Some(error) = error {
+        format!("<p class=\"error-text\">{}</p>", escape_html(error))
+    } else if done {
+        "<p class=\"success-text\">Downloaded. The model is now in your model picker.</p>"
+            .to_string()
+    } else {
+        String::new()
+    };
+
+    let result_block = if !result_rows.is_empty() {
+        format!(
+            "<section class=\"download-section\"><h2>Search results</h2>{result_rows}</section>"
+        )
+    } else {
+        String::new()
+    };
+    let file_block = if !file_rows.is_empty() {
+        format!(
+            "<section class=\"download-section\"><h2>GGUF files in {}</h2>{file_rows}</section>",
+            escape_html(repo)
+        )
+    } else {
+        String::new()
+    };
+    let downloaded_block = if downloaded.is_empty() {
+        "<p class=\"hint\">Nothing downloaded yet.</p>".to_string()
+    } else {
+        format!("<ul class=\"downloaded-list\">{downloaded}</ul>")
+    };
+
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model downloader · SimpleStudio</title>
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body class="page-body{theme_class}">
+<main class="page wide-page">
+  <a class="back-link" href="/">← Back to chat</a>
+  <p class="eyebrow">Models</p>
+  <h1>Model downloader</h1>
+  <p class="lede">Search Hugging Face for GGUF models, or paste a repository id. Downloads go to your SimpleStudio app data folder.</p>
+  {notice}
+  <section class="panel download-panel">
+    <form method="post" action="/ui/download/search" class="download-form">
+      <label class="field wide"><span>Search Hugging Face</span><input name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF"></label>
+      <button class="button primary" type="submit">Search</button>
+    </form>
+    <form method="post" action="/ui/download/search" class="download-form">
+      <label class="field wide"><span>Or paste a repository id</span><input name="repo" value="{repo}" placeholder="owner/model-GGUF"></label>
+      <button class="button" type="submit">Open repository</button>
+    </form>
+  </section>
+  {result_block}
+  {file_block}
+  <section class="download-section">
+    <h2>Downloaded models</h2>
+    {downloaded_block}
+  </section>
+</main>
+</body>
+</html>"#,
+        theme_class = theme_class(settings),
+        notice = notice,
+        query = escape_html(query),
+        repo = escape_html(repo),
+        result_block = result_block,
+        file_block = file_block,
+        downloaded_block = downloaded_block,
     )
 }
 

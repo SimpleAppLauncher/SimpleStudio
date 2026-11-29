@@ -9,7 +9,9 @@ you a small chat window and a local OpenAI-compatible API.
 
 Built with Tauri 2 and the system WKWebView. The interface is rendered by the
 Rust server as plain HTML and CSS: **no client-side JavaScript**, no bundled
-Chromium, no Electron, no Node runtime, no account, no telemetry.
+Chromium, no Electron, no Node runtime, no account, no telemetry. Tauri still
+uses the system webview, but the chat screen is a fixed viewport: the window
+itself does not page-scroll.
 
 **Status: v0.0.1 — Alpha.** Everything before v0.1 is alpha. v0.1.0 will be
 the first beta. It works, but rough edges are expected.
@@ -27,8 +29,8 @@ SimpleStudio is an ambitious project, and it is being built in the open by a
 very small team. It needs users who will try it and say what breaks, and it
 needs people who can help fix those things.
 
-If you can write Rust, JavaScript, CSS, documentation, tests, or packaging
-scripts — or if you just have a Mac and some free time — you are welcome here.
+If you can write Rust, CSS, documentation, tests, or packaging scripts — or if
+you just have a Mac and some free time — you are welcome here.
 No contribution is too small. A bug report with a screenshot is genuinely
 useful.
 
@@ -72,12 +74,14 @@ SimpleStudio from this repository's Releases page.
 
 - macOS 11 or later
 - Apple Silicon (arm64)
-- A local model file (GGUF or MLX)
-- For GGUF: a `llama-server` binary from llama.cpp
-- For MLX: a Python environment with `mlx-lm` installed
+- A local model file (GGUF or MLX), or download one in the app
+- GGUF models run with the bundled `llama-server`; no separate llama.cpp install
+  is needed
+- MLX models need a Python environment with `mlx-lm` installed
 
-SimpleStudio does **not** bundle models or model weights. You point it at files
-you already have.
+SimpleStudio does **not** bundle model weights. Use **Model downloader** in the
+sidebar to search Hugging Face and download a GGUF model, or point the app at
+files you already have.
 
 ---
 
@@ -86,14 +90,15 @@ you already have.
 1. The first launch asks whether you are a **non-technical Mac user** or a
    **developer**. This only changes labels and how much engine detail is shown;
    you can change it later in **Settings**.
-2. Open **Settings** and set the path to your `llama-server` binary.
-   - If you use LM Studio, it is usually under
-     `~/.lmstudio/llama/llama-*/llama-server`.
-   - Otherwise, build or download llama.cpp and point at its `llama-server`.
-3. Set your model directory. The default is `~/.lmstudio/models`.
-4. Pick a model from the model panel, click **Load**, and start chatting.
+2. Open **Model downloader** in the sidebar. Search for a GGUF model, open a
+   repository, and click **Download** on a file. Models are saved under
+   `~/Library/Application Support/SimpleStudio/models/`.
+3. Pick the downloaded model in the model panel and click **Load**.
+4. Start chatting. The app ships with `llama-server`, so no separate engine
+   install is required.
 5. Optional: for MLX models, set the path to a Python executable that has
-   `mlx-lm` installed, then choose an MLX model.
+   `mlx-lm` installed, then choose an MLX model. You can also point Settings at
+   an existing `llama-server` instead of using the bundled one.
 
 The UI is plain server-rendered HTML and CSS. Each action submits a form and
 the Rust server renders the next page. There is no client-side JavaScript, no
@@ -146,8 +151,10 @@ cargo build --release
 ./scripts/build_macos_release.sh
 ```
 
-The script builds the `.app`, ad-hoc signs it, and writes the `.dmg` and `.pkg`
-into `dist/`. It does not require the `tauri` CLI.
+The script fetches the pinned llama.cpp `llama-server` (about 41 MB), builds
+the `.app`, ad-hoc signs it, and writes the `.dmg` and `.pkg` into `dist/`. It
+does not require the `tauri` CLI. The fetched engine is cached in
+`assets/llama/` and is not committed.
 
 For development:
 
@@ -170,10 +177,11 @@ sh tests/frontend_real.sh
 
 ## What works today
 
-- Local GGUF chat through llama.cpp
+- Local GGUF chat through the bundled llama.cpp `llama-server`
 - Local MLX chat through `mlx-lm`
 - First-run onboarding for non-technical users and developers
 - Server-rendered HTML/CSS interface with no client-side JavaScript
+- Hugging Face model search and GGUF downloader
 - Model load and stop controls
 - Theme setting (system / light / dark)
 - Engine logs in the app
@@ -186,7 +194,10 @@ sh tests/frontend_real.sh
 - No streaming responses in the no-JS UI yet.
 - One in-memory conversation at a time; chat history is not persisted yet.
 - No auto-update yet.
-- No built-in model downloader. Bring your own model files.
+- Downloads are not resumable, and very large models can take a while.
+- Tauri still renders through the system WKWebView, so the interface is HTML
+  and CSS under the hood. The chat screen is fixed to the window; it does not
+  page-scroll like a website.
 - GGUF architecture support is pinned to the llama.cpp build the app targets.
   A model with a very new architecture may not load until the pin is updated.
 - MLX requires a Python environment you set up yourself.
@@ -199,7 +210,7 @@ sh tests/frontend_real.sh
 - Signed and notarized releases
 - Streaming without reintroducing client-side JavaScript
 - Persistent conversations
-- Model download and rescan
+- Download progress, resume, and model removal
 - A proper backend abstraction so new engines are not copy-paste
 - Better chat management (rename, delete, export)
 - UI polish and accessibility work

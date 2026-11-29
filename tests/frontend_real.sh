@@ -29,9 +29,12 @@ fi
 
 grep -q 'action="/ui/onboarding"' src/api/ui.rs || { echo "FAIL: onboarding form missing"; fail=1; }
 grep -q 'action="/ui/chat"' src/api/ui.rs || { echo "FAIL: chat form missing"; fail=1; }
+grep -q 'action="/ui/new-chat"' src/api/ui.rs || { echo "FAIL: new-chat form missing"; fail=1; }
 grep -q 'action="/ui/model/load"' src/api/ui.rs || { echo "FAIL: model load form missing"; fail=1; }
 grep -q 'action="/ui/model/unload"' src/api/ui.rs || { echo "FAIL: model unload form missing"; fail=1; }
 grep -q 'action="/ui/settings"' src/api/ui.rs || { echo "FAIL: settings form missing"; fail=1; }
+grep -q 'action="/ui/download/search"' src/api/ui.rs || { echo "FAIL: model search form missing"; fail=1; }
+grep -q 'action="/ui/download/start"' src/api/ui.rs || { echo "FAIL: model download form missing"; fail=1; }
 grep -q 'merge(super::ui::router())' src/api/server.rs || { echo "FAIL: UI routes not mounted"; fail=1; }
 grep -q 'window.navigate' src/main.rs || { echo "FAIL: Tauri does not navigate to the Rust UI"; fail=1; }
 

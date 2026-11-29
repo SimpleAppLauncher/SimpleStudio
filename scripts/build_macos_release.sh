@@ -26,12 +26,26 @@ if [[ ! -f icons/icon.icns ]]; then
   iconutil -c icns icons/icon.iconset -o icons/icon.icns
 fi
 
+# Bundle llama-server so a downloaded GGUF model can run without a separate
+# LM Studio install. The archive is ~41 MB and stays well inside the budget.
+LLAMA_DIR="${LLAMA_DIR:-$ROOT/assets/llama}"
+if [[ ! -x "$LLAMA_DIR/llama-server" ]]; then
+  echo "Fetching llama-server for the app bundle..."
+  DEST="$LLAMA_DIR" "$ROOT/scripts/fetch_llama.sh" >/dev/null
+fi
+
 cargo build --release
 
 rm -rf "$DIST"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/simple-studio "$APP/Contents/MacOS/$APP_NAME"
 cp icons/icon.icns "$APP/Contents/Resources/icon.icns"
+mkdir -p "$APP/Contents/Resources/llama"
+cp "$LLAMA_DIR/llama-server" "$APP/Contents/Resources/llama/llama-server"
+cp "$LLAMA_DIR"/*.dylib "$APP/Contents/Resources/llama/"
+if [[ -f "$LLAMA_DIR/LICENSE" ]]; then
+  cp "$LLAMA_DIR/LICENSE" "$APP/Contents/Resources/llama/LICENSE"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -62,11 +76,11 @@ PLIST
 
 IDENTITY="${CODESIGN_IDENTITY:--}"
 if [[ "$IDENTITY" == "-" ]]; then
-  codesign --force --sign - --timestamp=none "$APP"
+  codesign --force --deep --sign - --timestamp=none "$APP"
 else
-  codesign --force --sign "$IDENTITY" --options runtime --timestamp "$APP"
+  codesign --force --deep --sign "$IDENTITY" --options runtime --timestamp "$APP"
 fi
-codesign --verify --strict --verbose=2 "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
 
 # DMG: app plus an Applications shortcut for drag-and-drop install.
 STAGE="$DIST/dmg-stage"

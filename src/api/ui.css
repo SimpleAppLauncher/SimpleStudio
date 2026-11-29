@@ -81,6 +81,14 @@ html, body {
   min-height: 100%;
 }
 
+html { height: 100%; }
+
+.app-body {
+  height: 100vh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 body {
   background: var(--bg);
   color: var(--text);
@@ -175,7 +183,15 @@ h1 {
 .app-shell {
   display: grid;
   grid-template-columns: 244px minmax(0, 1fr);
-  min-height: 100vh;
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+  animation: page-in 180ms ease-out;
+}
+
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .sidebar {
@@ -190,24 +206,31 @@ h1 {
   border-right: 1px solid var(--border);
 }
 
+.new-chat-form { margin: 0; }
+
 .new-chat {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--panel);
   color: var(--text);
   font-weight: 560;
+  text-align: left;
   text-decoration: none;
-  transition: background 120ms ease, border-color 120ms ease;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 100ms ease;
 }
 
 .new-chat:hover {
   background: var(--panel-strong);
   border-color: var(--accent);
 }
+
+.new-chat:active { transform: scale(0.985); }
 
 .side-nav {
   display: grid;
@@ -229,7 +252,7 @@ h1 {
   border-radius: 8px;
   color: var(--muted);
   text-decoration: none;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 120ms ease, color 120ms ease, transform 100ms ease;
 }
 
 .side-link:hover,
@@ -237,6 +260,8 @@ h1 {
   background: var(--panel);
   color: var(--text);
 }
+
+.side-link:active { transform: scale(0.97); }
 
 .side-spacer { flex: 1; }
 
@@ -272,7 +297,9 @@ h1 {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
-  min-height: 100vh;
+  min-height: 0;
+  height: 100vh;
+  overflow: hidden;
   background:
     radial-gradient(900px 360px at 50% -10%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
     var(--bg);
@@ -350,20 +377,30 @@ h1 {
   grid-template-columns: minmax(0, 1fr) 290px;
   gap: 26px;
   min-height: 0;
+  overflow: hidden;
   padding: 30px 34px 18px;
 }
 
 .chat-column {
   display: flex;
   flex-direction: column;
+  min-height: 0;
   width: min(100%, 760px);
   margin: 0 auto;
+  overflow: hidden;
 }
+
+.chat-column.empty { justify-content: center; }
 
 .empty-state {
   max-width: 600px;
-  margin: 7vh auto 0;
+  margin: 0 auto;
   text-align: center;
+}
+
+@media (min-aspect-ratio: 3/2) {
+  .chat-column.empty { justify-content: center; }
+  .empty-state { margin: 0 auto; }
 }
 
 .empty-state h1 {
@@ -386,19 +423,35 @@ h1 {
   margin-top: 24px;
 }
 
-.suggestions span {
+.suggestion-form { margin: 0; }
+
+.suggestion {
   padding: 7px 11px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--panel);
   color: var(--muted);
   font-size: 12px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 100ms ease;
 }
+
+.suggestion:hover {
+  border-color: var(--accent);
+  background: var(--panel-strong);
+  color: var(--text);
+}
+
+.suggestion:active { transform: scale(0.97); }
 
 .messages {
   display: grid;
+  align-content: start;
   gap: 22px;
+  min-height: 0;
+  overflow-y: auto;
   padding-bottom: 12px;
+  overscroll-behavior: contain;
 }
 
 .message {
@@ -676,7 +729,10 @@ textarea:focus {
 /* ---------- Pages ---------- */
 
 .page-body {
+  min-height: 100vh;
+  overflow-y: auto;
   padding: 44px 24px 70px;
+  animation: page-in 180ms ease-out;
 }
 
 .page {
@@ -757,6 +813,112 @@ textarea:focus {
 .log-time { color: var(--faint); }
 .log-source { color: var(--accent-ink); font-weight: 600; }
 .log-text { overflow-wrap: anywhere; }
+
+.download-panel {
+  display: grid;
+  gap: 18px;
+}
+
+.download-form {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+
+.download-form .field { flex: 1; }
+
+.download-section {
+  margin-top: 30px;
+}
+
+.download-section h2 {
+  margin: 0 0 10px;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+
+.result-row { margin: 0; }
+
+.result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 100ms ease;
+}
+
+.result + .result { margin-top: 7px; }
+
+.result:hover {
+  border-color: var(--accent);
+  background: var(--panel-strong);
+}
+
+.result:active { transform: scale(0.995); }
+
+.result span {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result small {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.download-result small {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.downloaded-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.downloaded-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.downloaded-list small { color: var(--muted); }
+
+.success-text {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--green) 40%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--green) 10%, var(--panel));
+  color: var(--green);
+}
+
+.download-link {
+  margin-top: 14px;
+  color: var(--accent-ink);
+  font-size: 12px;
+}
 
 .error-text {
   padding: 14px 16px;

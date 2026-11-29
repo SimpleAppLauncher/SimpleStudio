@@ -130,7 +130,11 @@ impl AppSettings {
             Ok(home) => home,
             Err(_) => return Self::default(),
         };
-        Self::load_paths(&Self::path_in(&home), &Self::legacy_path_in(&home))
+        let mut settings = Self::load_paths(&Self::path_in(&home), &Self::legacy_path_in(&home));
+        if settings.llama_server_path.is_none() {
+            settings.llama_server_path = discover_llama_server(&home);
+        }
+        settings
     }
 
     fn load_paths(primary: &Path, legacy: &Path) -> Self {
@@ -302,6 +306,47 @@ fn write_atomic(path: &Path, contents: &str) -> Result<()> {
     Ok(())
 }
 
+/// Find a usable `llama-server` without asking the user to configure one.
+///
+/// The app bundle ships its own copy under `Contents/Resources/llama`. A local
+/// LM Studio install is also common, so we check its versioned folders before
+/// falling back to Homebrew/system paths.
+fn discover_llama_server(home: &Path) -> Option<String> {
+    discover_llama_server_in(home, std::env::current_exe().ok().as_deref())
+}
+
+fn discover_llama_server_in(home: &Path, exe: Option<&Path>) -> Option<String> {
+    if let Some(exe) = exe {
+        if let Some(resources) = exe.parent().and_then(Path::parent) {
+            let bundled = resources.join("Resources/llama/llama-server");
+            if bundled.is_file() {
+                return Some(bundled.display().to_string());
+            }
+        }
+    }
+
+    let direct = [
+        home.join(".simple-studio/llama/llama-server"),
+        PathBuf::from("/opt/homebrew/bin/llama-server"),
+        PathBuf::from("/usr/local/bin/llama-server"),
+    ];
+    for candidate in direct {
+        if candidate.is_file() {
+            return Some(candidate.display().to_string());
+        }
+    }
+
+    let lmstudio = home.join(".lmstudio/llama");
+    let mut versions: Vec<PathBuf> = fs::read_dir(&lmstudio)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("llama-server"))
+        .filter(|path| path.is_file())
+        .collect();
+    versions.sort();
+    versions.pop().map(|path| path.display().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +384,38 @@ mod tests {
         let settings: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert!(!settings.onboarded);
         assert_eq!(settings.user_kind, "unset");
+    }
+
+    #[test]
+    fn bundled_llama_server_is_discovered_next_to_the_app_binary() {
+        let home =
+            std::env::temp_dir().join(format!("simplestudio-bundled-llama-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let app = home.join("SimpleStudio.app");
+        let exe = app.join("Contents/MacOS/SimpleStudio");
+        let server = app.join("Contents/Resources/llama/llama-server");
+        fs::create_dir_all(server.parent().unwrap()).unwrap();
+        fs::write(&server, b"#!/bin/sh\n").unwrap();
+
+        let found = discover_llama_server_in(&home, Some(&exe));
+        assert_eq!(found.as_deref(), Some(server.to_str().unwrap()));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn lm_studio_llama_server_is_discovered_from_the_home_directory() {
+        let home = std::env::temp_dir().join(format!(
+            "simplestudio-lmstudio-llama-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&home);
+        let server = home.join(".lmstudio/llama/llama-b12359/llama-server");
+        fs::create_dir_all(server.parent().unwrap()).unwrap();
+        fs::write(&server, b"#!/bin/sh\n").unwrap();
+
+        let found = discover_llama_server_in(&home, None);
+        assert_eq!(found.as_deref(), Some(server.to_str().unwrap()));
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

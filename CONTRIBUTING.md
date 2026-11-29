@@ -69,8 +69,10 @@ sh tests/frontend_real.sh
 ```
 
 This writes `dist/SimpleStudio.app`, `dist/SimpleStudio-<version>.dmg`, and
-`dist/SimpleStudio-<version>.pkg`. The default signature is ad-hoc. Set
-`CODESIGN_IDENTITY` to a Developer ID to sign with a real certificate.
+`dist/SimpleStudio-<version>.pkg`. The script also fetches the pinned
+`llama-server` into `assets/llama/` and bundles it inside the app. The default
+signature is ad-hoc. Set `CODESIGN_IDENTITY` to a Developer ID to sign with a
+real certificate.
 
 ## Pull requests
 
@@ -84,8 +86,8 @@ This writes `dist/SimpleStudio.app`, `dist/SimpleStudio-<version>.dmg`, and
 ## Code style
 
 - Rust: `cargo fmt`, and keep `cargo clippy` clean.
-- Frontend: plain HTML/CSS/JS, no bundler, no framework. Keep it that way unless
-  there is a very good reason.
+- Frontend: plain HTML/CSS rendered by Rust, no bundler, no framework, and no
+  client-side JavaScript. Keep it that way unless there is a very good reason.
 - Comments should explain why, not what.
 
 ## Code of conduct

@@ -1,0 +1,236 @@
+//! Hugging Face GGUF downloader.
+//!
+//! Downloads land in `~/Library/Application Support/SimpleStudio/models/` and
+//! are recorded in a small JSON index so the model picker can see them without
+//! rescanning the whole filesystem on every request.
+
+use anyhow::{anyhow, Context, Result};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use tokio::io::AsyncWriteExt;
+
+use crate::settings::AppSettings;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadedModel {
+    pub name: String,
+    pub repo: String,
+    pub file: String,
+    pub path: String,
+    pub size: u64,
+}
+
+fn index_path() -> Result<PathBuf> {
+    Ok(AppSettings::data_dir()?.join("downloaded-models.json"))
+}
+
+pub fn models_dir() -> Result<PathBuf> {
+    Ok(AppSettings::data_dir()?.join("models"))
+}
+
+pub fn list() -> Vec<DownloadedModel> {
+    let Ok(path) = index_path() else {
+        return Vec::new();
+    };
+    let Ok(contents) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&contents).unwrap_or_default()
+}
+
+fn save(models: &[DownloadedModel]) -> Result<()> {
+    let path = index_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let contents = serde_json::to_string_pretty(models)?;
+    fs::write(path, contents)?;
+    Ok(())
+}
+
+fn record(model: DownloadedModel) -> Result<()> {
+    let mut models = list();
+    models.retain(|existing| existing.path != model.path);
+    models.push(model);
+    save(&models)
+}
+
+/// Turn a repository id into a safe local folder name.
+fn safe_folder(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| match ch {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            _ => ch,
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+/// Fetch the GGUF files in a Hugging Face repository.
+pub async fn repo_files(repo: &str) -> Result<Vec<String>> {
+    let repo = repo.trim().trim_matches('/');
+    if repo.is_empty() || !repo.contains('/') {
+        return Err(anyhow!("Use a repository id like owner/model-GGUF"));
+    }
+    let url = format!("https://huggingface.co/api/models/{repo}");
+    let response = reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .context("could not reach Hugging Face")?;
+    if !response.status().is_success() {
+        return Err(anyhow!(
+            "Hugging Face returned {} for {repo}",
+            response.status()
+        ));
+    }
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .context("invalid Hugging Face response")?;
+    let mut files: Vec<String> = value["siblings"]
+        .as_array()
+        .map(|siblings| {
+            siblings
+                .iter()
+                .filter_map(|entry| entry["rfilename"].as_str())
+                .filter(|name| name.ends_with(".gguf"))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    if files.is_empty() {
+        return Err(anyhow!("That repository has no GGUF files"));
+    }
+    Ok(files)
+}
+
+/// Search Hugging Face for GGUF repositories.
+pub async fn search(query: &str) -> Result<Vec<String>> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let response = reqwest::Client::new()
+        .get("https://huggingface.co/api/models")
+        .query(&[
+            ("search", query),
+            ("filter", "gguf"),
+            ("limit", "12"),
+            ("sort", "downloads"),
+            ("direction", "-1"),
+        ])
+        .send()
+        .await
+        .context("could not reach Hugging Face")?;
+    if !response.status().is_success() {
+        return Err(anyhow!("Hugging Face search failed: {}", response.status()));
+    }
+    let value: serde_json::Value = response.json().await.context("invalid search response")?;
+    Ok(value
+        .as_array()
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|model| model["id"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// Download one GGUF file and add it to the local model index.
+pub async fn download(repo: &str, file: &str) -> Result<DownloadedModel> {
+    let repo = repo.trim().trim_matches('/');
+    let file = file.trim().trim_start_matches('/');
+    if repo.is_empty() || !repo.contains('/') || !file.ends_with(".gguf") {
+        return Err(anyhow!("invalid repository or GGUF file"));
+    }
+
+    let folder = models_dir()?.join(safe_folder(repo));
+    fs::create_dir_all(&folder)?;
+    let file_name = Path::new(file)
+        .file_name()
+        .ok_or_else(|| anyhow!("invalid file name"))?
+        .to_string_lossy()
+        .to_string();
+    let destination = folder.join(&file_name);
+    let temp = destination.with_extension("gguf.part");
+
+    let url = format!("https://huggingface.co/{repo}/resolve/main/{file}");
+    let response = reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .context("could not start the download")?;
+    if !response.status().is_success() {
+        return Err(anyhow!(
+            "Hugging Face returned {} for {file}",
+            response.status()
+        ));
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut handle = tokio::fs::File::create(&temp).await?;
+    let mut size = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("download interrupted")?;
+        handle.write_all(&chunk).await?;
+        size += chunk.len() as u64;
+    }
+    handle.flush().await?;
+    drop(handle);
+    tokio::fs::rename(&temp, &destination).await?;
+
+    let model = DownloadedModel {
+        name: format!("{repo} / {file_name}"),
+        repo: repo.to_string(),
+        file: file.to_string(),
+        path: destination.display().to_string(),
+        size,
+    };
+    record(model.clone())?;
+    Ok(model)
+}
+
+pub fn human_size(bytes: u64) -> String {
+    let mut value = bytes as f64;
+    for unit in ["B", "KB", "MB", "GB", "TB"] {
+        if value < 1024.0 || unit == "TB" {
+            return if unit == "B" {
+                format!("{} B", value as u64)
+            } else {
+                format!("{value:.1} {unit}")
+            };
+        }
+        value /= 1024.0;
+    }
+    format!("{value:.1} TB")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_names_become_safe_folders() {
+        assert_eq!(
+            safe_folder("bartowski/Llama-3.2-3B-GGUF"),
+            "bartowski-Llama-3.2-3B-GGUF"
+        );
+        assert_eq!(safe_folder("a:b/c?"), "a-b-c");
+    }
+
+    #[test]
+    fn sizes_are_human_readable() {
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(1024), "1.0 KB");
+        assert_eq!(human_size(2 * 1024 * 1024 * 1024), "2.0 GB");
+    }
+}
