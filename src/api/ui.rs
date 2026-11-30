@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 
-use crate::{backend, catalog, downloads, models, settings::AppSettings};
+use crate::{api::server::bound_port, backend, catalog, downloads, models, settings::AppSettings};
 
 const CSS: &str = include_str!("ui.css");
 
@@ -90,6 +90,10 @@ struct DownloadQuery {
     repo: Option<String>,
     q: Option<String>,
     done: Option<String>,
+    #[serde(default)]
+    done_repo: Option<String>,
+    #[serde(default)]
+    done_file: Option<String>,
     error: Option<String>,
     #[serde(default)]
     model: Option<String>,
@@ -116,6 +120,7 @@ async fn download_page(Query(query): Query<DownloadQuery>) -> Html<String> {
         }
     }
     let (memory, catalog_models) = catalog::models().await;
+    let downloaded_models = downloads::list();
     Html(download_html(
         &AppSettings::load(),
         memory,
@@ -125,8 +130,11 @@ async fn download_page(Query(query): Query<DownloadQuery>) -> Html<String> {
         &files,
         &results,
         query.done.is_some(),
+        query.done_repo.as_deref(),
+        query.done_file.as_deref(),
         error.as_deref(),
         query.model.as_deref(),
+        &downloaded_models,
     ))
 }
 
@@ -158,8 +166,9 @@ struct DownloadStartForm {
 async fn download_start(Form(form): Form<DownloadStartForm>) -> Redirect {
     match downloads::download(&form.repo, &form.file).await {
         Ok(model) => Redirect::to(&format!(
-            "/ui/download?done={}",
-            encode_component(&model.name)
+            "/ui/download?done=1&done_repo={}&done_file={}",
+            encode_component(&model.repo),
+            encode_component(&model.file)
         )),
         Err(err) => Redirect::to(&format!(
             "/ui/download?error={}",
@@ -178,6 +187,19 @@ fn encode_component(value: &str) -> String {
         }
     }
     out
+}
+
+fn download_was_recorded(
+    done: bool,
+    done_repo: Option<&str>,
+    done_file: Option<&str>,
+    downloaded: &[downloads::DownloadedModel],
+) -> bool {
+    done && done_repo.zip(done_file).is_some_and(|(repo, file)| {
+        downloaded
+            .iter()
+            .any(|model| model.repo == repo && model.file == file)
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -425,6 +447,62 @@ fn theme_class(settings: &AppSettings) -> &'static str {
     }
 }
 
+fn server_control(settings: &AppSettings, loaded: Option<&models::LoadedModel>) -> String {
+    let api_port = match bound_port() {
+        0 => settings.effective_port(),
+        port => port,
+    };
+    let engine = loaded
+        .map(|model| model.engine.as_str())
+        .unwrap_or("stopped");
+    let model_name = loaded
+        .map(|model| model.name.as_str())
+        .unwrap_or("No model loaded");
+    let model_port = loaded
+        .map(|model| model.port.to_string())
+        .unwrap_or_else(|| settings.llama_port.to_string());
+
+    let toggle = if loaded.is_some() {
+        format!(
+            r#"<form method="post" action="/ui/model/unload" class="server-stop-form"><button class="button primary small server-toggle" type="submit" aria-label="Stop local server">Stop server</button></form>"#
+        )
+    } else {
+        r#"<button class="button primary small server-toggle" type="submit" form="model-form" aria-label="Start local server">Start server</button>"#.to_string()
+    };
+
+    format!(
+        r#"<section class="server-control" aria-label="Local server control">
+  <span class="server-status{}" aria-hidden="true"></span>
+  <span class="server-state"><strong>{}</strong><small>{} · port {}</small></span>
+  {toggle}
+  <details class="server-details">
+    <summary>Developer</summary>
+    <div class="server-details-panel">
+      <p><span>Engine</span><code>{}</code></p>
+      <p><span>Model</span><code>{}</code></p>
+      <p><span>Model port</span><code>{}</code></p>
+      <p><span>API port</span><code>{}</code></p>
+      <p><span>Endpoint</span><code>http://127.0.0.1:{}/v1</code></p>
+      <nav aria-label="Developer links">
+        <a href="/ui/logs">Logs</a>
+        <a href="/ui/settings">Engine &amp; ports</a>
+      </nav>
+    </div>
+  </details>
+</section>"#,
+        if loaded.is_some() { "" } else { " idle" },
+        escape_html(model_name),
+        escape_html(engine),
+        model_port,
+        escape_html(engine),
+        escape_html(model_name),
+        escape_html(&model_port),
+        api_port,
+        api_port,
+        toggle = toggle,
+    )
+}
+
 fn chat_page(settings: &AppSettings) -> String {
     let views = models::model_views();
     let loaded = models::loaded_model();
@@ -459,24 +537,6 @@ fn chat_page(settings: &AppSettings) -> String {
                 )
             })
             .collect::<String>()
-    };
-
-    let loaded_block = match &loaded {
-        Some(model) => format!(
-            r#"<section class="loaded-model" aria-label="Loaded model">
-  <span class="status-dot" aria-hidden="true"></span>
-  <span><strong>{}</strong><small>{} · port {}</small></span>
-  <form method="post" action="/ui/model/unload" aria-label="Unload model"><button class="button ghost small" type="submit" aria-label="Stop loaded model">Stop</button></form>
-</section>"#,
-            escape_html(&model.name),
-            escape_html(&model.engine),
-            model.port
-        ),
-        None => r#"<section class="loaded-model empty" aria-label="Model status">
-  <span class="status-dot idle" aria-hidden="true"></span>
-  <span><strong>No model loaded</strong><small>Pick one below, then press Load.</small></span>
-</section>"#
-            .to_string(),
     };
 
     let messages = chat_history()
@@ -561,7 +621,7 @@ fn chat_page(settings: &AppSettings) -> String {
         <h1 class="topbar-title">Chat</h1>
       </div>
       <div class="topbar-actions">
-        {loaded_block}
+        {server_control}
       </div>
     </header>
 
@@ -575,7 +635,7 @@ fn chat_page(settings: &AppSettings) -> String {
           <h2 class="eyebrow" id="model-picker-title">Model</h2>
           <a class="side-link download-link" href="/ui/download">Get more models <span aria-hidden="true">→</span></a>
         </header>
-        <form method="post" action="/ui/model/load" class="model-form" aria-labelledby="model-picker-title" aria-describedby="model-picker-help">
+        <form id="model-form" method="post" action="/ui/model/load" class="model-form" aria-labelledby="model-picker-title" aria-describedby="model-picker-help">
           <fieldset class="model-list" id="model-name" aria-describedby="model-picker-help">
             <legend class="sr-only">Choose a model</legend>
             {model_cards}
@@ -600,7 +660,7 @@ fn chat_page(settings: &AppSettings) -> String {
 </body>
 </html>"#,
         developer_note = developer_note,
-        loaded_block = loaded_block,
+        server_control = server_control(settings, loaded.as_ref()),
         empty_state = empty_state,
         empty_class = empty_class,
         messages = messages,
@@ -618,9 +678,13 @@ fn download_html(
     files: &[String],
     results: &[String],
     done: bool,
+    done_repo: Option<&str>,
+    done_file: Option<&str>,
     error: Option<&str>,
     query_model: Option<&str>,
+    downloaded_models: &[downloads::DownloadedModel],
 ) -> String {
+    let done = download_was_recorded(done, done_repo, done_file, downloaded_models);
     let result_rows = results
         .iter()
         .map(|name| {
@@ -651,7 +715,6 @@ fn download_html(
         })
         .collect::<String>();
 
-    let downloaded_models = downloads::list();
     let selected = catalog_models
         .iter()
         .find(|model| Some(model.name.as_str()) == query_model)
@@ -1117,11 +1180,67 @@ mod tests {
         assert!(CSS.contains("#005B5C"));
         assert!(CSS.contains("#F7C8D8"));
         assert!(!CSS.contains("#7A2E18"));
-        assert!(CSS.contains(".theme-high-contrast .download-primary"));
+        assert!(CSS.contains(".theme-high-contrast .button.primary.download-primary"));
         assert!(CSS.contains("color: #000000"));
         assert!(CSS.contains("border-color: #000000"));
         assert!(CSS.contains("box-shadow: none"));
         assert!(CSS.contains("text-shadow: none"));
+    }
+
+    #[test]
+    fn high_contrast_download_button_wins_shared_button_cascade() {
+        let selector = ".theme-high-contrast .button.primary.download-primary";
+        let shared_primary = CSS
+            .find(".button.primary {")
+            .expect("shared primary button rule");
+        let shared_hover = CSS
+            .find(".button.primary:hover {")
+            .expect("shared primary hover rule");
+        let override_pos = CSS.find(selector).expect("specific download override");
+        assert!(override_pos > shared_primary);
+        assert!(override_pos > shared_hover);
+
+        let block = CSS[override_pos..]
+            .split('}')
+            .next()
+            .expect("download override block");
+        assert!(block.contains("background: var(--accent-pink)"));
+        assert!(block.contains("color: #000000"));
+        assert!(block.contains("border-color: #000000"));
+        assert!(block.contains("box-shadow: none"));
+        assert!(block.contains("text-shadow: none"));
+        assert!(CSS.contains(".theme-high-contrast .button.primary.download-primary:hover"));
+    }
+
+    #[test]
+    fn done_notice_requires_recorded_repo_and_file() {
+        let recorded = downloads::DownloadedModel {
+            name: "owner/model / model.Q4_K_M.gguf".to_string(),
+            repo: "owner/model".to_string(),
+            file: "model.Q4_K_M.gguf".to_string(),
+            path: "/tmp/model.Q4_K_M.gguf".to_string(),
+            size: 1024,
+        };
+        let indexed = [recorded];
+        assert!(!download_was_recorded(true, None, None, &[]));
+        assert!(!download_was_recorded(
+            true,
+            Some("owner/model"),
+            Some("model.Q4_K_M.gguf"),
+            &[]
+        ));
+        assert!(!download_was_recorded(
+            true,
+            Some("owner/other"),
+            Some("model.Q4_K_M.gguf"),
+            &indexed
+        ));
+        assert!(download_was_recorded(
+            true,
+            Some("owner/model"),
+            Some("model.Q4_K_M.gguf"),
+            &indexed
+        ));
     }
 
     #[test]
@@ -1150,6 +1269,9 @@ mod tests {
             false,
             None,
             None,
+            None,
+            None,
+            &[],
         );
         assert!(page.contains("class=\"download-body"));
         assert!(page.contains("class=\"download-workspace\""));
@@ -1178,7 +1300,10 @@ mod tests {
             &[],
             false,
             None,
+            None,
+            None,
             Some(&name),
+            &[],
         );
         assert!(page.contains("Fast &amp; &lt;Raw&gt; &quot;Model&quot;"));
         assert!(page.contains("owner/repo &amp; &lt;unsafe&gt;"));
@@ -1201,6 +1326,9 @@ mod tests {
             false,
             None,
             None,
+            None,
+            None,
+            &[],
         );
         assert!(page.contains("No models"));
         assert!(!page.contains("action=\"/ui/download/start\""));
@@ -1224,7 +1352,10 @@ mod tests {
             &[],
             false,
             None,
+            None,
+            None,
             Some("no-such"),
+            &[],
         );
         let details = page
             .split("class=\"model-details\"")
@@ -1232,6 +1363,95 @@ mod tests {
             .expect("model details pane");
         assert!(details.contains("First model"));
         assert!(!details.contains(">Second model<"));
+    }
+
+    #[test]
+    fn downloader_done_notice_does_not_claim_missing_index() {
+        let models = [synthetic_model("First model")];
+        let unindexed = download_html(
+            &AppSettings::default(),
+            None,
+            &models,
+            "",
+            "",
+            &[],
+            &[],
+            true,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert!(!unindexed.contains("Downloaded. The model is now in your model picker."));
+
+        let indexed = [downloads::DownloadedModel {
+            name: "owner/model-GGUF / model.Q4_K_M.gguf".to_string(),
+            repo: "owner/model-GGUF".to_string(),
+            file: "model.Q4_K_M.gguf".to_string(),
+            path: "/tmp/model.Q4_K_M.gguf".to_string(),
+            size: 1024,
+        }];
+        let recorded = download_html(
+            &AppSettings::default(),
+            None,
+            &models,
+            "",
+            "",
+            &[],
+            &[],
+            true,
+            Some("owner/model-GGUF"),
+            Some("model.Q4_K_M.gguf"),
+            None,
+            None,
+            &indexed,
+        );
+        assert!(recorded.contains("Downloaded. The model is now in your model picker."));
+    }
+
+    fn synthetic_loaded_model() -> models::LoadedModel {
+        models::LoadedModel {
+            name: "Qwen2.5 7B".to_string(),
+            engine: "llama".to_string(),
+            model_path: "/tmp/model.gguf".to_string(),
+            port: 1245,
+            started_at: "2026-11-28T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn topbar_start_button_submits_existing_model_form() {
+        let page = server_control(&AppSettings::default(), None);
+        assert!(page.contains("Start server"));
+        assert!(page.contains("form=\"model-form\""));
+        assert!(!page.contains("action=\"/ui/model/unload\""));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn topbar_stop_button_posts_unload_when_model_loaded() {
+        let loaded = synthetic_loaded_model();
+        let page = server_control(&AppSettings::default(), Some(&loaded));
+        assert!(page.contains("Stop server"));
+        assert!(page.contains("action=\"/ui/model/unload\""));
+        assert!(page.contains("llama"));
+        assert!(page.contains("1245"));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn developer_details_show_endpoint_and_logs() {
+        let mut settings = AppSettings::default();
+        settings.server_port = 1234;
+        let loaded = synthetic_loaded_model();
+        let page = server_control(&settings, Some(&loaded));
+        assert!(page.contains("<details"));
+        assert!(page.contains("Developer"));
+        assert!(page.contains("http://127.0.0.1:1234/v1"));
+        assert!(page.contains("Logs"));
+        assert!(page.contains("Engine &amp; ports"));
+        assert!(!page.contains("<script"));
     }
 
     #[test]

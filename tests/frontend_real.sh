@@ -66,6 +66,10 @@ grep -q 'action="/ui/chat"' src/api/ui.rs || { echo "FAIL: chat form missing"; f
 grep -q 'action="/ui/new-chat"' src/api/ui.rs || { echo "FAIL: new-chat form missing"; fail=1; }
 grep -q 'action="/ui/model/load"' src/api/ui.rs || { echo "FAIL: model load form missing"; fail=1; }
 grep -q 'action="/ui/model/unload"' src/api/ui.rs || { echo "FAIL: model unload form missing"; fail=1; }
+grep -q 'server-control' src/api/ui.rs || { echo "FAIL: topbar server control missing"; fail=1; }
+grep -q 'server-details' src/api/ui.rs || { echo "FAIL: developer server details missing"; fail=1; }
+grep -q 'form="model-form"' src/api/ui.rs || { echo "FAIL: server start does not submit model form"; fail=1; }
+grep -q '\.server-details' src/api/ui.css || { echo "FAIL: developer server details CSS missing"; fail=1; }
 grep -q 'action="/ui/settings"' src/api/ui.rs || { echo "FAIL: settings form missing"; fail=1; }
 grep -q 'action="/ui/download/search"' src/api/ui.rs || { echo "FAIL: model search form missing"; fail=1; }
 grep -q 'action="/ui/download/start"' src/api/ui.rs || { echo "FAIL: model download form missing"; fail=1; }
