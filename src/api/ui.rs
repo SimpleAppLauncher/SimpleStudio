@@ -91,6 +91,8 @@ struct DownloadQuery {
     q: Option<String>,
     done: Option<String>,
     error: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 async fn download_page(Query(query): Query<DownloadQuery>) -> Html<String> {
@@ -124,6 +126,7 @@ async fn download_page(Query(query): Query<DownloadQuery>) -> Html<String> {
         &results,
         query.done.is_some(),
         error.as_deref(),
+        query.model.as_deref(),
     ))
 }
 
@@ -383,26 +386,30 @@ fn onboarding_page() -> String {
 <link rel="stylesheet" href="/ui/app.css">
 </head>
 <body class="onboarding-body">
-<main class="onboarding-card">
-  <p class="eyebrow">SimpleStudio</p>
-  <h1>Private AI, without the cloud.</h1>
-  <p class="lede">Run a language model on your Mac. Your prompts and files stay on this machine.</p>
-  <form method="post" action="/ui/onboarding" class="onboarding-form">
+<main class="onboarding-card" aria-labelledby="onboarding-title" aria-describedby="onboarding-description">
+  <header>
+    <p class="eyebrow">SimpleStudio</p>
+    <h1 id="onboarding-title">Private AI, without the cloud.</h1>
+    <p class="lede" id="onboarding-description">Run a language model on your Mac. Your prompts and files stay on this machine.</p>
+  </header>
+  <form method="post" action="/ui/onboarding" class="onboarding-form" aria-labelledby="onboarding-choice-title">
     <fieldset>
-      <legend>How should we set things up?</legend>
+      <legend id="onboarding-choice-title">How should we set things up?</legend>
       <label class="choice">
-        <input type="radio" name="kind" value="nontechnical" checked>
-        <span><strong>I'm new to local AI</strong><small>Plain-language labels, safe defaults, fewer knobs.</small></span>
+        <input type="radio" name="kind" value="nontechnical" checked aria-describedby="onboarding-new-ai-description">
+        <span><strong>I'm new to local AI</strong><small id="onboarding-new-ai-description">Plain-language labels, safe defaults, fewer knobs.</small></span>
       </label>
       <label class="choice">
-        <input type="radio" name="kind" value="developer">
-        <span><strong>I'm a developer</strong><small>Show ports, paths, engine details, and logs sooner.</small></span>
+        <input type="radio" name="kind" value="developer" aria-describedby="onboarding-developer-description">
+        <span><strong>I'm a developer</strong><small id="onboarding-developer-description">Show ports, paths, engine details, and logs sooner.</small></span>
       </label>
     </fieldset>
-    <button class="button primary wide" type="submit">Continue</button>
-    <button class="link-button" type="submit" name="kind" value="skip">Skip for now</button>
+    <div class="form-actions">
+      <button class="button primary wide" type="submit">Continue</button>
+      <button class="link-button" type="submit" name="kind" value="skip">Skip for now</button>
+    </div>
   </form>
-  <p class="fineprint">You can change this later in Settings. No account, no telemetry.</p>
+  <footer class="fineprint">You can change this later in Settings. No account, no telemetry.</footer>
 </main>
 </body>
 </html>"#
@@ -413,6 +420,7 @@ fn theme_class(settings: &AppSettings) -> &'static str {
     match settings.theme.as_str() {
         "dark" => " theme-dark",
         "light" => " theme-light",
+        "high-contrast" => " theme-high-contrast",
         _ => "",
     }
 }
@@ -420,23 +428,34 @@ fn theme_class(settings: &AppSettings) -> &'static str {
 fn chat_page(settings: &AppSettings) -> String {
     let views = models::model_views();
     let loaded = models::loaded_model();
-    let model_options = if views.is_empty() {
-        "<option value=\"\">No models found yet</option>".to_string()
+    let model_cards = if views.is_empty() {
+        "<p class=\"model-empty\">No models found yet. Use Model downloader.</p>".to_string()
     } else {
         views
             .iter()
             .map(|view| {
                 let disabled = if view.runnable { "" } else { " disabled" };
-                let label = if view.runnable {
-                    format!("{} · {}", view.name, view.size_human)
+                let checked = if view.loaded { " checked" } else { "" };
+                let unavailable = if view.runnable { "" } else { " unavailable" };
+                let reason = if view.runnable {
+                    ""
                 } else {
-                    format!("{} · unavailable", view.name)
+                    view.reason.as_str()
                 };
                 format!(
-                    "<option value=\"{}\"{}>{}</option>",
+                    r#"<label class="model-choice{unavailable}">
+      <input type="radio" name="name" value="{}"{}{}>
+      <span class="model-choice-main"><strong>{}</strong><small>{} · {}</small></span>
+      <span class="model-choice-meta">{}<span class="sr-only">{}</span></span>
+    </label>"#,
                     escape_html(&view.name),
+                    checked,
                     disabled,
-                    escape_html(&label)
+                    escape_html(&view.name),
+                    escape_html(&view.format),
+                    escape_html(view.architecture.as_deref().unwrap_or("unknown")),
+                    escape_html(&view.size_human),
+                    escape_html(reason)
                 )
             })
             .collect::<String>()
@@ -444,19 +463,19 @@ fn chat_page(settings: &AppSettings) -> String {
 
     let loaded_block = match &loaded {
         Some(model) => format!(
-            r#"<div class="loaded-model">
-  <span class="status-dot"></span>
+            r#"<section class="loaded-model" aria-label="Loaded model">
+  <span class="status-dot" aria-hidden="true"></span>
   <span><strong>{}</strong><small>{} · port {}</small></span>
-  <form method="post" action="/ui/model/unload"><button class="button ghost small" type="submit">Stop</button></form>
-</div>"#,
+  <form method="post" action="/ui/model/unload" aria-label="Unload model"><button class="button ghost small" type="submit" aria-label="Stop loaded model">Stop</button></form>
+</section>"#,
             escape_html(&model.name),
             escape_html(&model.engine),
             model.port
         ),
-        None => r#"<div class="loaded-model empty">
-  <span class="status-dot idle"></span>
+        None => r#"<section class="loaded-model empty" aria-label="Model status">
+  <span class="status-dot idle" aria-hidden="true"></span>
   <span><strong>No model loaded</strong><small>Pick one below, then press Load.</small></span>
-</div>"#
+</section>"#
             .to_string(),
     };
 
@@ -476,7 +495,7 @@ fn chat_page(settings: &AppSettings) -> String {
                 "SimpleStudio"
             };
             format!(
-                r#"<article class="message {role}">
+                r#"<article class="message {role}" aria-label="{who}">
   <p class="message-who">{who}</p>
   <div class="message-body">{body}</div>
 </article>"#,
@@ -488,14 +507,14 @@ fn chat_page(settings: &AppSettings) -> String {
         .collect::<String>();
 
     let empty_state = if messages.is_empty() {
-        r#"<section class="empty-state">
-  <h1>What do you want to work on?</h1>
-  <p>Ask a question, draft something, or paste text you want help with. Everything stays on this Mac.</p>
-  <div class="suggestions">
+        r#"<section class="empty-state" aria-labelledby="empty-state-title">
+  <p class="eyebrow">Start a local conversation</p>
+  <h1 id="empty-state-title">What do you want to work on?</h1>
+  <nav class="suggestions" aria-label="Suggested prompts">
     <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Summarize this document: "><button class="suggestion" type="submit">Summarize a document</button></form>
     <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Explain this code: "><button class="suggestion" type="submit">Explain this code</button></form>
     <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Draft an email about "><button class="suggestion" type="submit">Draft an email</button></form>
-  </div>
+  </nav>
 </section>"#
             .to_string()
     } else {
@@ -519,26 +538,26 @@ fn chat_page(settings: &AppSettings) -> String {
 <title>SimpleStudio</title>
 <link rel="stylesheet" href="/ui/app.css">
 </head>
-<body class="app-body {theme_class}">
+<body class="app-body{theme_class}">
 <div class="app-shell">
-  <aside class="sidebar">
+  <aside class="sidebar" aria-label="Application sidebar">
     <div class="brand"><span>SimpleStudio</span></div>
     <form method="post" action="/ui/new-chat" class="new-chat-form">
-      <button class="new-chat" type="submit">＋ New chat</button>
+      <button class="new-chat" type="submit"><span aria-hidden="true">＋</span> New chat</button>
     </form>
-    <nav class="side-nav" aria-label="Workspace">
-      <span class="side-label">Workspace</span>
-      <a class="side-link active" href="/">Chat</a>
+    <nav class="side-nav" aria-label="Workspace" aria-labelledby="workspace-label">
+      <span class="side-label" id="workspace-label">Workspace</span>
+      <a class="side-link active" href="/" aria-current="page">Chat</a>
       <a class="side-link" href="/ui/download">Model downloader</a>
     </nav>
-    <div class="side-spacer"></div>
-    <div class="side-links">{developer_note}</div>
+    <div class="side-spacer" aria-hidden="true"></div>
+    <nav class="side-links" aria-label="Application">{developer_note}</nav>
   </aside>
 
-  <main class="workspace">
+  <main class="workspace" id="main">
     <header class="topbar">
       <div>
-        <p class="eyebrow">Local workspace</p>
+
         <h1 class="topbar-title">Chat</h1>
       </div>
       <div class="topbar-actions">
@@ -546,33 +565,36 @@ fn chat_page(settings: &AppSettings) -> String {
       </div>
     </header>
 
-    <section class="content">
+    <section class="content" aria-label="Conversation and model picker">
       <div class="chat-column{empty_class}">
         {empty_state}
-        <div class="messages" aria-live="polite">{messages}</div>
+        <div class="messages" aria-live="polite" aria-relevant="additions" aria-atomic="false" aria-label="Conversation">{messages}</div>
       </div>
-      <aside class="inspector">
-        <p class="eyebrow">Model</p>
-        <form method="post" action="/ui/model/load" class="model-form">
-          <label class="field">
-            <span>Choose a model</span>
-            <select name="name">{model_options}</select>
-          </label>
-          <button class="button primary" type="submit">Load model</button>
+      <aside class="inspector" aria-labelledby="model-picker-title">
+        <header class="model-picker-head">
+          <h2 class="eyebrow" id="model-picker-title">Model</h2>
+          <a class="side-link download-link" href="/ui/download">Get more models <span aria-hidden="true">→</span></a>
+        </header>
+        <form method="post" action="/ui/model/load" class="model-form" aria-labelledby="model-picker-title" aria-describedby="model-picker-help">
+          <fieldset class="model-list" id="model-name" aria-describedby="model-picker-help">
+            <legend class="sr-only">Choose a model</legend>
+            {model_cards}
+          </fieldset>
+          <button class="button primary wide" type="submit">Load model</button>
         </form>
-        <a class="side-link download-link" href="/ui/download">Get more models →</a>
+        <p class="hint" id="model-picker-help">Only runnable local models can be loaded. Pick one, then Load.</p>
       </aside>
     </section>
 
-    <div class="composer-wrap">
-      <form method="post" action="/ui/chat" class="composer">
+    <section class="composer-wrap" aria-label="Message composer">
+      <form method="post" action="/ui/chat" class="composer" aria-label="Send a message">
         <label class="sr-only" for="message">Message</label>
-        <textarea id="message" name="message" rows="2" placeholder="Ask anything…" required></textarea>
+        <textarea id="message" name="message" rows="2" placeholder="Ask anything…" required autocapitalize="sentences" autocomplete="off" spellcheck="true" enterkeyhint="send" aria-label="Message"></textarea>
         <div class="composer-row">
-          <button class="button primary" type="submit">Send</button>
+          <button class="button primary" type="submit" aria-label="Send message">Send</button>
         </div>
       </form>
-    </div>
+    </section>
   </main>
 </div>
 </body>
@@ -582,7 +604,7 @@ fn chat_page(settings: &AppSettings) -> String {
         empty_state = empty_state,
         empty_class = empty_class,
         messages = messages,
-        model_options = model_options,
+        model_cards = model_cards,
         theme_class = theme_class(settings),
     )
 }
@@ -597,6 +619,7 @@ fn download_html(
     results: &[String],
     done: bool,
     error: Option<&str>,
+    query_model: Option<&str>,
 ) -> String {
     let result_rows = results
         .iter()
@@ -604,7 +627,7 @@ fn download_html(
             format!(
                 r#"<form method="post" action="/ui/download/search" class="result-row">
   <input type="hidden" name="repo" value="{}">
-  <button class="result" type="submit"><span>{}</span><small>View GGUF files →</small></button>
+  <button class="result" type="submit"><span>{}</span><small>View GGUF files <span aria-hidden="true">→</span></small></button>
 </form>"#,
                 escape_html(name),
                 escape_html(name)
@@ -628,67 +651,51 @@ fn download_html(
         })
         .collect::<String>();
 
+    let downloaded_models = downloads::list();
+    let selected = catalog_models
+        .iter()
+        .find(|model| Some(model.name.as_str()) == query_model)
+        .or_else(|| catalog_models.first());
     let model_cards = catalog_models
         .iter()
         .map(|model| {
-            let alternatives = model
-                .alternatives
-                .iter()
-                .filter(|(name, size)| name != &model.file && *size > 0)
-                .map(|(name, size)| {
-                    format!(
-                        r#"<form method="post" action="/ui/download/start" class="quant-row">
-  <input type="hidden" name="repo" value="{}">
-  <input type="hidden" name="file" value="{}">
-  <button class="quant" type="submit"><span>{}</span><small>{}</small></button>
-</form>"#,
-                        escape_html(&model.repo),
-                        escape_html(name),
-                        escape_html(name),
-                        catalog::size_label(*size)
-                    )
-                })
-                .collect::<String>();
-            let alternatives_block = if alternatives.is_empty() {
-                String::new()
+            let selected_class = if selected.is_some_and(|chosen| chosen.name == model.name) {
+                " selected"
             } else {
-                format!(
-                    r#"<details class="quant-picker"><summary>Other sizes</summary><div class="quant-list">{alternatives}</div></details>"#
-                )
+                ""
             };
+            let mut href = format!("/ui/download?model={}", encode_component(&model.name));
+            if !repo.is_empty() {
+                href.push_str(&format!("&repo={}", encode_component(repo)));
+            }
+            if !query.is_empty() {
+                href.push_str(&format!("&q={}", encode_component(query)));
+            }
             format!(
-                r#"<article class="model-card">
-  <div class="model-card-head">
-    <div>
-      <h2>{name}</h2>
-      <p class="model-meta">{params} parameters · {file} · {size}</p>
-    </div>
-    <span class="fit-badge {fit_class}">{fit_label}</span>
-  </div>
-  <p class="model-blurb">{blurb}</p>
-  <div class="model-actions">
-    <form method="post" action="/ui/download/start">
-      <input type="hidden" name="repo" value="{repo}">
-      <input type="hidden" name="file" value="{file}">
-      <button class="button primary" type="submit">Download · {size}</button>
-    </form>
-    {alternatives_block}
-  </div>
+                r#"<article class="model-card{selected_class}">
+  <a class="model-choice-link" href="{}" aria-label="Select {}">
+    <span class="model-card-head">
+      <strong>{}</strong>
+      <span class="fit-badge {}">{}</span>
+    </span>
+    <small>{} · {} · {}</small>
+    <small>{}</small>
+  </a>
 </article>"#,
-                name = escape_html(&model.name),
-                params = escape_html(&model.params),
-                file = escape_html(&model.file),
-                size = catalog::size_label(model.size),
-                fit_class = model.fit.class(),
-                fit_label = model.fit.label(),
-                blurb = escape_html(&model.blurb),
-                repo = escape_html(&model.repo),
-                alternatives_block = alternatives_block,
+                escape_html(&href),
+                escape_html(&model.name),
+                escape_html(&model.name),
+                model.fit.class(),
+                model.fit.label(),
+                escape_html(&model.params),
+                escape_html(&model.file),
+                catalog::size_label(model.size),
+                escape_html(&model.blurb),
             )
         })
         .collect::<String>();
 
-    let downloaded = downloads::list()
+    let downloaded = downloaded_models
         .iter()
         .map(|model| {
             format!(
@@ -700,9 +707,12 @@ fn download_html(
         .collect::<String>();
 
     let notice = if let Some(error) = error {
-        format!("<p class=\"error-text\">{}</p>", escape_html(error))
+        format!(
+            "<p class=\"error-text\" role=\"alert\">{}</p>",
+            escape_html(error)
+        )
     } else if done {
-        "<p class=\"success-text\">Downloaded. The model is now in your model picker.</p>"
+        "<p class=\"success-text\" role=\"status\">Downloaded. The model is now in your model picker.</p>"
             .to_string()
     } else {
         String::new()
@@ -710,29 +720,101 @@ fn download_html(
 
     let result_block = if !result_rows.is_empty() {
         format!(
-            "<section class=\"download-section\"><h2>Search results</h2>{result_rows}</section>"
+            "<section class=\"download-section\" aria-labelledby=\"search-results-title\"><h2 id=\"search-results-title\">Search results</h2>{result_rows}</section>"
         )
     } else {
         String::new()
     };
     let file_block = if !file_rows.is_empty() {
         format!(
-            "<section class=\"download-section\"><h2>GGUF files in {}</h2>{file_rows}</section>",
+            "<section class=\"download-section\" aria-labelledby=\"gguf-files-title\"><h2 id=\"gguf-files-title\">GGUF files in {}</h2>{file_rows}</section>",
             escape_html(repo)
         )
     } else {
         String::new()
     };
     let downloaded_block = if downloaded.is_empty() {
-        "<p class=\"hint\">Nothing downloaded yet. Pick a model above.</p>".to_string()
+        "<p class=\"hint\" role=\"status\">Nothing downloaded yet. Pick a model above.</p>"
+            .to_string()
     } else {
-        format!("<ul class=\"downloaded-list\">{downloaded}</ul>")
+        format!(
+            "<ul class=\"downloaded-list\" aria-label=\"Downloaded model files\">{downloaded}</ul>"
+        )
     };
     let catalog_block = if model_cards.is_empty() {
-        "<p class=\"error-text\">Could not reach Hugging Face. Check your connection and reload.</p>"
+        "<p class=\"hint\" role=\"status\">No models available. Check your connection and reload.</p>"
             .to_string()
     } else {
         model_cards
+    };
+    let selected_block = if let Some(model) = selected {
+        let alternatives = model
+            .alternatives
+            .iter()
+            .filter(|(name, size)| name != &model.file && *size > 0)
+            .map(|(name, size)| {
+                format!(
+                    r#"<form method="POST" action="/ui/download/start" class="quant-row">
+  <input type="hidden" name="repo" value="{}">
+  <input type="hidden" name="file" value="{}">
+  <button class="quant" type="submit"><span>{}</span><small>{}</small></button>
+</form>"#,
+                    escape_html(&model.repo),
+                    escape_html(name),
+                    escape_html(name),
+                    catalog::size_label(*size)
+                )
+            })
+            .collect::<String>();
+        let alternatives_block = if alternatives.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"<details class="quant-picker"><summary>Other sizes</summary><div class="quant-list">{alternatives}</div></details>"#
+            )
+        };
+        let already_downloaded = downloaded_models
+            .iter()
+            .any(|downloaded| downloaded.repo == model.repo && downloaded.file == model.file);
+        let downloaded_note = if already_downloaded {
+            "<p class=\"success-text\" role=\"status\">Downloaded. Available in your model picker.</p>"
+        } else {
+            ""
+        };
+        format!(
+            r#"<article class="model-details" aria-labelledby="selected-model-title">
+  <header class="model-details-head">
+    <div>
+      <h2 id="selected-model-title">{name}</h2>
+      <p class="model-meta">{params} parameters · {repo}</p>
+    </div>
+    <span class="fit-badge {fit_class}">{fit_label}</span>
+  </header>
+  <p class="model-blurb">{blurb}</p>
+  <p class="model-meta">Recommended file: {file} · {size}</p>
+  {downloaded_note}
+  <div class="model-actions">
+    <form method="POST" action="/ui/download/start" aria-label="Download {name}">
+      <input type="hidden" name="repo" value="{repo}">
+      <input type="hidden" name="file" value="{file}">
+      <button class="button primary download-primary" type="submit">Download · {size}</button>
+    </form>
+    {alternatives_block}
+  </div>
+</article>"#,
+            name = escape_html(&model.name),
+            params = escape_html(&model.params),
+            repo = escape_html(&model.repo),
+            fit_class = model.fit.class(),
+            fit_label = model.fit.label(),
+            blurb = escape_html(&model.blurb),
+            file = escape_html(&model.file),
+            size = catalog::size_label(model.size),
+            downloaded_note = downloaded_note,
+            alternatives_block = alternatives_block,
+        )
+    } else {
+        r#"<article class="model-details"><p class="hint" role="status">No models available. Check your connection and reload.</p></article>"#.to_string()
     };
 
     format!(
@@ -744,34 +826,43 @@ fn download_html(
 <title>Models · SimpleStudio</title>
 <link rel="stylesheet" href="/ui/app.css">
 </head>
-<body class="page-body{theme_class}">
-<main class="page wide-page">
-  <a class="back-link" href="/">← Back to chat</a>
-  <p class="eyebrow">Model library</p>
-  <h1>Models for this Mac</h1>
-  <p class="lede">{memory_label} · sorted by how well each one fits. Download one, then load it from the chat screen.</p>
+<body class="download-body page-body{theme_class}">
+<main class="page download-page" aria-labelledby="models-title">
+  <a class="back-link" href="/"><span aria-hidden="true">←</span> Back to chat</a>
+  <header class="download-header">
+    <div>
+      <p class="eyebrow">Model library</p>
+      <h1 id="models-title">Models for this Mac</h1>
+    </div>
+    <p class="lede" id="models-description">{memory_label} · sorted by how well each one fits. Download one, then load it from the chat screen.</p>
+  </header>
   {notice}
-  <section class="model-list">{catalog_block}</section>
-  <section class="download-section">
-    <h2>Downloaded models</h2>
-    {downloaded_block}
-  </section>
-  <details class="search-details">
-    <summary>Search all of Hugging Face</summary>
-    <p class="hint">Advanced: find another GGUF repository by name or paste its id.</p>
-    <section class="panel download-panel">
-      <form method="post" action="/ui/download/search" class="download-form">
-        <label class="field wide"><span>Search Hugging Face</span><input name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF"></label>
-        <button class="button primary" type="submit">Search</button>
-      </form>
-      <form method="post" action="/ui/download/search" class="download-form">
-        <label class="field wide"><span>Or paste a repository id</span><input name="repo" value="{repo}" placeholder="owner/model-GGUF"></label>
-        <button class="button" type="submit">Open repository</button>
-      </form>
-    </section>
-    {result_block}
-    {file_block}
-  </details>
+  <div class="download-workspace">
+    <aside class="model-browser" aria-label="Local model catalog" aria-describedby="models-description">
+      <div class="model-browser-list" tabindex="0" aria-label="Scrollable models">{catalog_block}</div>
+      <details class="search-details">
+        <summary>Search all of Hugging Face</summary>
+        <p class="hint">Advanced: find another GGUF repository by name or paste its id.</p>
+        <section class="panel download-panel" aria-label="Search Hugging Face repositories">
+          <form method="post" action="/ui/download/search" class="download-form" aria-label="Search Hugging Face">
+            <label class="field wide" for="hugging-face-query"><span>Search Hugging Face</span><input id="hugging-face-query" name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF" autocomplete="off"></label>
+            <button class="button" type="submit">Search</button>
+          </form>
+          <form method="post" action="/ui/download/search" class="download-form" aria-label="Open repository">
+            <label class="field wide" for="repository-id"><span>Or paste a repository id</span><input id="repository-id" name="repo" value="{repo}" placeholder="owner/model-GGUF" autocomplete="off"></label>
+            <button class="button" type="submit">Open repository</button>
+          </form>
+        </section>
+        {result_block}
+        {file_block}
+      </details>
+      <section class="download-section downloaded-section" aria-labelledby="downloaded-models-title">
+        <h2 id="downloaded-models-title">Downloaded models</h2>
+        {downloaded_block}
+      </section>
+    </aside>
+    <section class="model-detail-pane" aria-label="Selected model details">{selected_block}</section>
+  </div>
 </main>
 </body>
 </html>"#,
@@ -779,6 +870,7 @@ fn download_html(
         memory_label = catalog::memory_label(memory),
         notice = notice,
         catalog_block = catalog_block,
+        selected_block = selected_block,
         query = escape_html(query),
         repo = escape_html(repo),
         result_block = result_block,
@@ -798,36 +890,39 @@ fn settings_html(settings: &AppSettings) -> String {
 <link rel="stylesheet" href="/ui/app.css">
 </head>
 <body class="page-body{theme_class}">
-<main class="page">
-  <a class="back-link" href="/">← Back to chat</a>
-  <p class="eyebrow">SimpleStudio</p>
-  <h1>Settings</h1>
-  <p class="lede">Paths and ports. Most people can leave these alone.</p>
-  <form method="post" action="/ui/settings" class="panel settings-form">
+<main class="page" aria-labelledby="settings-title">
+  <a class="back-link" href="/"><span aria-hidden="true">←</span> Back to chat</a>
+  <header>
+    <p class="eyebrow">SimpleStudio</p>
+    <h1 id="settings-title">Settings</h1>
+    <p class="lede">Paths and ports. Most people can leave these alone.</p>
+  </header>
+  <form method="post" action="/ui/settings" class="panel settings-form" aria-labelledby="settings-title">
     <div class="form-grid">
-      <label class="field"><span>Theme</span>
-        <select name="theme">
+      <label class="field" for="theme"><span>Theme</span>
+        <select id="theme" name="theme">
           <option value="auto" {auto}>System</option>
           <option value="light" {light}>Light</option>
           <option value="dark" {dark}>Dark</option>
+          <option value="high-contrast" {high_contrast}>High contrast</option>
         </select>
       </label>
-      <label class="field"><span>I am a</span>
-        <select name="user_kind">
+      <label class="field" for="user-kind"><span>I am a</span>
+        <select id="user-kind" name="user_kind">
           <option value="nontechnical" {nontechnical}>Non-technical Mac user</option>
           <option value="developer" {developer}>Developer</option>
           <option value="unset" {unset}>Prefer not to say</option>
         </select>
       </label>
-      <label class="field"><span>API port</span><input name="server_port" value="{server_port}" inputmode="numeric"></label>
-      <label class="field"><span>llama.cpp port</span><input name="llama_port" value="{llama_port}" inputmode="numeric"></label>
-      <label class="field"><span>MLX port</span><input name="mlx_port" value="{mlx_port}" inputmode="numeric"></label>
-      <label class="field"><span>llama.cpp threads</span><input name="llama_threads" value="{threads}" inputmode="numeric"></label>
-      <label class="field wide"><span>llama-server path</span><input name="llama_server_path" value="{llama_path}" placeholder="/path/to/llama-server"></label>
-      <label class="field wide"><span>MLX Python path</span><input name="mlx_python_path" value="{mlx_path}" placeholder="Optional"></label>
+      <label class="field" for="api-port"><span>API port</span><input id="api-port" type="text" name="server_port" value="{server_port}" inputmode="numeric" autocomplete="off"></label>
+      <label class="field" for="llama-port"><span>llama.cpp port</span><input id="llama-port" type="text" name="llama_port" value="{llama_port}" inputmode="numeric" autocomplete="off"></label>
+      <label class="field" for="mlx-port"><span>MLX port</span><input id="mlx-port" type="text" name="mlx_port" value="{mlx_port}" inputmode="numeric" autocomplete="off"></label>
+      <label class="field" for="llama-threads"><span>llama.cpp threads</span><input id="llama-threads" type="text" name="llama_threads" value="{threads}" inputmode="numeric" autocomplete="off"></label>
+      <label class="field wide" for="llama-server-path"><span>llama-server path</span><input id="llama-server-path" type="text" name="llama_server_path" value="{llama_path}" placeholder="/path/to/llama-server" autocomplete="off"></label>
+      <label class="field wide" for="mlx-python-path"><span>MLX Python path</span><input id="mlx-python-path" type="text" name="mlx_python_path" value="{mlx_path}" placeholder="Optional" autocomplete="off"></label>
     </div>
-    <label class="check"><input type="checkbox" name="auto_start_llama" value="on" {auto_llama}> Start llama.cpp when SimpleStudio opens</label>
-    <label class="check"><input type="checkbox" name="auto_start_mlx" value="on" {auto_mlx}> Start MLX when SimpleStudio opens</label>
+    <label class="check" for="auto-start-llama"><input id="auto-start-llama" type="checkbox" name="auto_start_llama" value="on" {auto_llama}> Start llama.cpp when SimpleStudio opens</label>
+    <label class="check" for="auto-start-mlx"><input id="auto-start-mlx" type="checkbox" name="auto_start_mlx" value="on" {auto_mlx}> Start MLX when SimpleStudio opens</label>
     <div class="form-actions">
       <button class="button primary" type="submit">Save settings</button>
       <a class="button ghost" href="/">Cancel</a>
@@ -840,6 +935,7 @@ fn settings_html(settings: &AppSettings) -> String {
         auto = selected(&settings.theme, "auto"),
         light = selected(&settings.theme, "light"),
         dark = selected(&settings.theme, "dark"),
+        high_contrast = selected(&settings.theme, "high-contrast"),
         nontechnical = selected(&settings.user_kind, "nontechnical"),
         developer = selected(&settings.user_kind, "developer"),
         unset = selected(&settings.user_kind, "unset"),
@@ -868,9 +964,9 @@ fn logs_html(settings: &AppSettings) -> String {
         })
         .collect::<String>();
     let body = if lines.is_empty() {
-        "<p class=\"hint\">No log lines yet.</p>".to_string()
+        "<p class=\"hint\" role=\"status\">No log lines yet.</p>".to_string()
     } else {
-        format!("<div class=\"logs\">{lines}</div>")
+        format!("<div class=\"logs\" role=\"log\" aria-live=\"off\" aria-label=\"Application logs\">{lines}</div>")
     };
     format!(
         r#"<!doctype html>
@@ -882,11 +978,13 @@ fn logs_html(settings: &AppSettings) -> String {
 <link rel="stylesheet" href="/ui/app.css">
 </head>
 <body class="page-body{theme_class}">
-<main class="page wide-page">
-  <a class="back-link" href="/">← Back to chat</a>
-  <p class="eyebrow">Diagnostics</p>
-  <h1>Logs</h1>
-  <p class="lede">Recent app and engine output. Newest last.</p>
+<main class="page wide-page" aria-labelledby="logs-title">
+  <a class="back-link" href="/"><span aria-hidden="true">←</span> Back to chat</a>
+  <header>
+    <p class="eyebrow">Diagnostics</p>
+    <h1 id="logs-title">Logs</h1>
+    <p class="lede">Recent app and engine output. Newest last.</p>
+  </header>
   {body}
 </main>
 </body>
@@ -901,7 +999,7 @@ fn error_page(message: &str) -> Response {
         r#"<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Settings error</title><link rel="stylesheet" href="/ui/app.css"></head>
-<body class="page-body"><main class="page"><a class="back-link" href="/ui/settings">← Back to settings</a><h1>That did not save</h1><p class="error-text">{}</p></main></body>
+<body class="page-body"><main class="page" aria-labelledby="settings-error-title"><a class="back-link" href="/ui/settings"><span aria-hidden="true">←</span> Back to settings</a><h1 id="settings-error-title">That did not save</h1><p class="error-text" role="alert">{}</p></main></body>
 </html>"#,
         escape_html(message)
     );
@@ -947,6 +1045,19 @@ fn escape_html(value: &str) -> String {
 mod tests {
     use super::*;
 
+    fn synthetic_model(name: &str) -> catalog::CatalogModel {
+        catalog::CatalogModel {
+            name: name.to_string(),
+            repo: "owner/model-GGUF".to_string(),
+            blurb: "A small test model.".to_string(),
+            params: "1B".to_string(),
+            file: "model.Q4_K_M.gguf".to_string(),
+            size: 1024,
+            fit: catalog::Fit::Great,
+            alternatives: vec![("model.Q8_0.gguf".to_string(), 2048)],
+        }
+    }
+
     #[test]
     fn html_escaping_blocks_markup_and_attribute_breakout() {
         let escaped = escape_html(r#"<script>alert("x")</script> & 'quoted'"#);
@@ -965,6 +1076,55 @@ mod tests {
     }
 
     #[test]
+    fn high_contrast_theme_class_is_supported() {
+        let mut settings = AppSettings::default();
+        settings.theme = "high-contrast".to_string();
+        assert_eq!(theme_class(&settings), " theme-high-contrast");
+
+        settings.theme = "unknown".to_string();
+        assert_eq!(theme_class(&settings), "");
+    }
+
+    #[test]
+    fn high_contrast_theme_is_selectable_and_persisted_by_settings_form() {
+        let mut settings = AppSettings::default();
+        settings.theme = "high-contrast".to_string();
+        let page = settings_html(&settings);
+        assert!(page.contains("value=\"high-contrast\" selected"));
+        assert!(page.contains("High contrast"));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn removed_copy_is_absent_globally() {
+        let mut settings = AppSettings::default();
+        settings.onboarded = true;
+        let chat = chat_page(&settings);
+        let preferences = settings_html(&settings);
+        for page in [chat.as_str(), preferences.as_str(), CSS] {
+            assert!(!page.contains("Ask a question, draft something"));
+            assert!(!page.contains("Everything stays on this Mac"));
+            assert!(!page.contains("empty-state-description"));
+            assert!(!page.contains("LOCAL WORKSPACE"));
+            assert!(!page.contains("Local workspace"));
+            assert!(!page.contains("<script"));
+        }
+    }
+
+    #[test]
+    fn human_high_contrast_palette() {
+        assert!(CSS.contains(".theme-high-contrast"));
+        assert!(CSS.contains("#005B5C"));
+        assert!(CSS.contains("#F7C8D8"));
+        assert!(!CSS.contains("#7A2E18"));
+        assert!(CSS.contains(".theme-high-contrast .download-primary"));
+        assert!(CSS.contains("color: #000000"));
+        assert!(CSS.contains("border-color: #000000"));
+        assert!(CSS.contains("box-shadow: none"));
+        assert!(CSS.contains("text-shadow: none"));
+    }
+
+    #[test]
     fn the_chat_page_has_no_scripts_and_uses_forms() {
         let mut settings = AppSettings::default();
         settings.onboarded = true;
@@ -974,6 +1134,104 @@ mod tests {
         assert!(page.contains("action=\"/ui/model/load\""));
         assert!(page.contains("Engine &amp; ports"));
         assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn downloader_is_two_pane_no_js_lm_studio_layout() {
+        let models = [synthetic_model("First model")];
+        let page = download_html(
+            &AppSettings::default(),
+            None,
+            &models,
+            "",
+            "",
+            &[],
+            &[],
+            false,
+            None,
+            None,
+        );
+        assert!(page.contains("class=\"download-body"));
+        assert!(page.contains("class=\"download-workspace\""));
+        assert!(page.contains("class=\"model-browser\""));
+        assert!(page.contains("class=\"model-browser-list\""));
+        assert!(page.contains("class=\"model-details\""));
+        assert!(page.contains("class=\"button primary download-primary\""));
+        assert!(page.contains("method=\"POST\""));
+        assert!(page.contains("action=\"/ui/download/start\""));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn downloader_selected_model_and_escaping() {
+        let name = "Fast & <Raw> \"Model\"".to_string();
+        let mut model = synthetic_model(&name);
+        model.repo = "owner/repo & <unsafe>".to_string();
+        let models = [model];
+        let page = download_html(
+            &AppSettings::default(),
+            None,
+            &models,
+            "",
+            "",
+            &[],
+            &[],
+            false,
+            None,
+            Some(&name),
+        );
+        assert!(page.contains("Fast &amp; &lt;Raw&gt; &quot;Model&quot;"));
+        assert!(page.contains("owner/repo &amp; &lt;unsafe&gt;"));
+        assert!(!page.contains("<Raw>"));
+        assert!(!page.contains("owner/repo & <unsafe>"));
+        assert!(page.contains("model=Fast%20%26%20%3CRaw%3E%20%22Model%22"));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn downloader_empty_catalog_has_no_broken_action() {
+        let page = download_html(
+            &AppSettings::default(),
+            None,
+            &[],
+            "",
+            "",
+            &[],
+            &[],
+            false,
+            None,
+            None,
+        );
+        assert!(page.contains("No models"));
+        assert!(!page.contains("action=\"/ui/download/start\""));
+        assert!(page.contains("class=\"model-details\""));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn downloader_unknown_selection_falls_back_to_first_model() {
+        let models = [
+            synthetic_model("First model"),
+            synthetic_model("Second model"),
+        ];
+        let page = download_html(
+            &AppSettings::default(),
+            None,
+            &models,
+            "",
+            "",
+            &[],
+            &[],
+            false,
+            None,
+            Some("no-such"),
+        );
+        let details = page
+            .split("class=\"model-details\"")
+            .nth(1)
+            .expect("model details pane");
+        assert!(details.contains("First model"));
+        assert!(!details.contains(">Second model<"));
     }
 
     #[test]
