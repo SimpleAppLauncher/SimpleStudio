@@ -6,6 +6,7 @@
 
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -72,6 +73,36 @@ fn safe_folder(value: &str) -> String {
         .to_string()
 }
 
+fn push_path_segments(url: &mut Url, value: &str) -> Result<()> {
+    let mut segments = url
+        .path_segments_mut()
+        .map_err(|_| anyhow!("Hugging Face URL cannot hold path segments"))?;
+    for part in value.split('/').filter(|part| !part.is_empty()) {
+        if part == "." || part == ".." {
+            return Err(anyhow!("invalid Hugging Face path segment"));
+        }
+        segments.push(part);
+    }
+    Ok(())
+}
+
+fn hugging_face_api_url(repo: &str) -> Result<Url> {
+    let mut url = Url::parse("https://huggingface.co/api/models")
+        .context("invalid Hugging Face API base URL")?;
+    push_path_segments(&mut url, repo)?;
+    url.query_pairs_mut().append_pair("blobs", "true");
+    Ok(url)
+}
+
+fn hugging_face_download_url(repo: &str, file: &str) -> Result<Url> {
+    let mut url =
+        Url::parse("https://huggingface.co/").context("invalid Hugging Face download base URL")?;
+    push_path_segments(&mut url, repo)?;
+    push_path_segments(&mut url, "resolve/main")?;
+    push_path_segments(&mut url, file)?;
+    Ok(url)
+}
+
 /// Fetch the GGUF files in a Hugging Face repository.
 pub async fn repo_files(repo: &str) -> Result<Vec<String>> {
     Ok(repo_files_with_sizes(repo)
@@ -87,7 +118,7 @@ pub async fn repo_files_with_sizes(repo: &str) -> Result<Vec<(String, u64)>> {
     if repo.is_empty() || !repo.contains('/') {
         return Err(anyhow!("Use a repository id like owner/model-GGUF"));
     }
-    let url = format!("https://huggingface.co/api/models/{repo}?blobs=true");
+    let url = hugging_face_api_url(repo)?;
     let response = reqwest::Client::new()
         .get(url)
         .send()
@@ -176,7 +207,7 @@ pub async fn download(repo: &str, file: &str) -> Result<DownloadedModel> {
     let destination = folder.join(&file_name);
     let temp = destination.with_extension("gguf.part");
 
-    let url = format!("https://huggingface.co/{repo}/resolve/main/{file}");
+    let url = hugging_face_download_url(repo, file)?;
     let response = reqwest::Client::new()
         .get(url)
         .send()
@@ -245,5 +276,24 @@ mod tests {
         assert_eq!(human_size(512), "512 B");
         assert_eq!(human_size(1024), "1.0 KB");
         assert_eq!(human_size(2 * 1024 * 1024 * 1024), "2.0 GB");
+    }
+
+    #[test]
+    fn repository_api_urls_encode_special_characters() {
+        let url = hugging_face_api_url("owner/model & <unsafe>").expect("api url");
+        assert_eq!(
+            url.as_str(),
+            "https://huggingface.co/api/models/owner/model%20&%20%3Cunsafe%3E?blobs=true"
+        );
+    }
+
+    #[test]
+    fn download_urls_encode_every_path_segment() {
+        let url = hugging_face_download_url("owner/model", "dir/model & <unsafe>.gguf")
+            .expect("download url");
+        assert_eq!(
+            url.as_str(),
+            "https://huggingface.co/owner/model/resolve/main/dir/model%20&%20%3Cunsafe%3E.gguf"
+        );
     }
 }

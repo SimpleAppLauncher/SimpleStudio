@@ -104,12 +104,20 @@ have.
    an existing `llama-server` instead of using the bundled one.
 
 The UI is plain server-rendered HTML and CSS. Each action submits a form and
-the Rust server renders the next page. There is no client-side JavaScript, no
-streaming in this build, and one in-memory conversation at a time.
+the Rust server renders the next page. There is no client-side JavaScript and
+no streaming in this build.
+
+Conversations persist on disk. **New chat** starts a fresh one; the sidebar
+lists every saved chat. Each chat has a rename, delete, and export action.
+Exports are written server-side to `~/Downloads/SimpleStudio/` as JSON or
+Markdown. Chat settings for max tokens, temperature, and stop sequences are
+saved with the conversation.
 
 Settings and chats stay on your Mac:
 
 - Settings: `~/Library/Application Support/SimpleStudio/settings.json`
+- Chats: `~/Library/Application Support/SimpleStudio/chats/`
+- Exports: `~/Downloads/SimpleStudio/`
 - Logs: `~/Library/Application Support/SimpleStudio/logs/`
 
 ---
@@ -186,7 +194,12 @@ sh tests/frontend_real.sh
 - Server-rendered HTML/CSS interface with no client-side JavaScript
 - Curated, memory-aware model catalog with Hugging Face GGUF downloads
 - Model load and stop controls
-- Theme setting (system / light / dark)
+- Persistent conversation library with rename, delete, and JSON/Markdown export
+- Per-chat max tokens, temperature, and stop sequences
+- GGUF architecture checks before a model is started
+- Model load errors include the architecture, pinned llama.cpp build, and recent
+  engine output so the message can be searched online
+- Theme setting (system / light / dark / high contrast)
 - Engine logs in the app
 - Local OpenAI-compatible API
 - Settings for engine paths, ports, and threads
@@ -195,14 +208,16 @@ sh tests/frontend_real.sh
 
 - The build is not notarized, so Gatekeeper needs a manual override.
 - No streaming responses in the no-JS UI yet.
-- One in-memory conversation at a time; chat history is not persisted yet.
+- Errors are shown as a page notice, not as a fake assistant reply; a failed
+  generation leaves the conversation unchanged.
 - No auto-update yet.
 - Downloads are not resumable, and very large models can take a while.
 - Tauri still renders through the system WKWebView, so the interface is HTML
   and CSS under the hood. The chat screen is fixed to the window; it does not
   page-scroll like a website.
 - GGUF architecture support is pinned to the llama.cpp build the app targets.
-  A model with a very new architecture may not load until the pin is updated.
+  A model with a very new architecture is blocked with an explicit message, and
+  may not load until the pin is updated.
 - MLX requires a Python environment you set up yourself.
 - Text only. Image input is not enabled.
 - macOS arm64 only.
@@ -212,10 +227,8 @@ sh tests/frontend_real.sh
 
 - Signed and notarized releases
 - Streaming without reintroducing client-side JavaScript
-- Persistent conversations
 - Download progress, resume, and model removal
 - A proper backend abstraction so new engines are not copy-paste
-- Better chat management (rename, delete, export)
 - UI polish and accessibility work
 - More automated tests, including a real browser test
 

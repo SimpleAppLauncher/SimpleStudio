@@ -281,3 +281,38 @@ Known still open:
   chat ordering/delete/rename, image pipeline, native shortcuts, error boundary.
 - Real Tauri CSP and external-link behavior not manually clicked through.
 - See `docs/backlog.md`.
+
+
+---
+
+## S6 — 2026-12-01
+
+Changed:
+- Replaced the single in-memory chat with a persistent conversation library. Chats are
+  versioned JSON (`schema_version: 1`) under
+  `~/Library/Application Support/SimpleStudio/chats/`, written atomically with `0600`.
+- Added sidebar chat list, new chat, rename, delete (with confirm page), and export.
+  Exports are generated server-side into `~/Downloads/SimpleStudio/` as JSON or Markdown.
+- Added per-chat max tokens, temperature, and stop sequences.
+- Fixed a correctness bug: failed generations no longer append the error text to the
+  transcript. Errors appear as a transient page notice above the composer.
+- Model load/unload keeps the current chat (`return_to`) and reports errors with the
+  model name, architecture, pinned llama.cpp build (`b12359`), and recent engine output.
+- Downloaded GGUF files are now header-checked before they are offered as runnable, so
+  an unsupported architecture is blocked with an explicit, searchable message.
+- Added hermetic real-model test guards and `.github/workflows/ci.yml` (fmt, lib/bin
+  clippy, tests, contract script).
+
+Tests:
+- `cargo fmt --check`, `cargo clippy --lib --bins -- -D warnings`, `cargo test`, and
+  `sh tests/frontend_real.sh` pass.
+- Hermetic check: `HOME=<empty temp> cargo test --test llama_real --test stream_real
+  --test gguf_llama` passes with SKIP lines.
+- Fresh-HOME HTTP smoke: onboarding, chat creation, no-model error notice, rename,
+  delete confirm, and export were exercised through the real server.
+
+Still unverified / open:
+- Real GUI visual and click-through pass (the automation helper was unavailable here).
+- Notarization and signed releases.
+- Clean-Mac install-to-first-chat timing.
+- No streaming in the no-JS UI; no API auth yet.

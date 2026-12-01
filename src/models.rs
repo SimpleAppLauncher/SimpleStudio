@@ -317,26 +317,66 @@ fn runnability(
 
 /// Models downloaded by the in-app Hugging Face downloader.
 fn downloaded_views(llama_available: bool) -> Vec<ModelView> {
-    downloads::list()
-        .into_iter()
+    downloaded_views_from(&downloads::list(), llama_available)
+}
+
+/// Build picker entries for downloaded models, reading each GGUF header so an
+/// unsupported architecture is reported before llama.cpp is spawned.
+pub fn downloaded_views_from(
+    models: &[downloads::DownloadedModel],
+    llama_available: bool,
+) -> Vec<ModelView> {
+    models
+        .iter()
         .map(|model| {
-            let exists = std::path::Path::new(&model.path).is_file();
-            let runnable = exists && llama_available;
-            let reason = if !exists {
-                "The downloaded model file is missing.".to_string()
-            } else if !llama_available {
-                "llama-server is not configured. Set llama_server_path in Settings.".to_string()
+            let path = std::path::Path::new(&model.path);
+            let exists = path.is_file();
+            let projector = model.file.to_ascii_lowercase().contains("mmproj");
+            let (architecture, runnable, reason) = if !exists {
+                (
+                    None,
+                    false,
+                    "The downloaded model file is missing.".to_string(),
+                )
+            } else if projector {
+                (
+                    None,
+                    false,
+                    "This is a vision projector (mmproj), not a standalone chat model.".to_string(),
+                )
             } else {
-                String::new()
+                match crate::gguf::read_architecture(path) {
+                    Ok(arch) if matches!(arch.as_deref(), Some("clip") | Some("t5encoder")) => (
+                        arch,
+                        false,
+                        "This is a vision or text projector (clip/t5encoder), not a standalone chat model."
+                            .to_string(),
+                    ),
+                    Ok(arch) => {
+                        let (runnable, reason) = runnability(
+                            "gguf",
+                            arch.as_deref(),
+                            Some(&model.path),
+                            llama_available,
+                            false,
+                        );
+                        (arch, runnable, reason)
+                    }
+                    Err(err) => (
+                        None,
+                        false,
+                        format!("Could not read the GGUF header: {err}"),
+                    ),
+                }
             };
             ModelView {
-                name: model.name,
+                name: model.name.clone(),
                 path: model.path.clone(),
                 format: "gguf".to_string(),
-                architecture: Some("downloaded".to_string()),
+                architecture,
                 size: model.size,
                 size_human: downloads::human_size(model.size),
-                weights_path: Some(model.path),
+                weights_path: Some(model.path.clone()),
                 runnable,
                 reason,
                 loaded: false,
@@ -516,6 +556,89 @@ pub fn find_by_weights_path(path: &str) -> Option<ModelView> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_gguf(name: &str, arch: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "simplestudio-models-{}-{name}.gguf",
+            std::process::id()
+        ));
+        let mut bytes = Vec::new();
+        bytes.extend(b"GGUF");
+        bytes.extend(3u32.to_le_bytes());
+        bytes.extend(0u64.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        let key = b"general.architecture";
+        bytes.extend((key.len() as u64).to_le_bytes());
+        bytes.extend(key);
+        bytes.extend(8u32.to_le_bytes());
+        bytes.extend((arch.len() as u64).to_le_bytes());
+        bytes.extend(arch.as_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn downloaded(path: &std::path::Path, name: &str) -> downloads::DownloadedModel {
+        downloads::DownloadedModel {
+            name: name.to_string(),
+            repo: "owner/model-GGUF".to_string(),
+            file: "model.gguf".to_string(),
+            path: path.display().to_string(),
+            size: 1,
+        }
+    }
+
+    #[test]
+    fn downloaded_unsupported_architecture_is_not_runnable() {
+        let path = test_gguf("bad", "inkling2_loop");
+        let views = downloaded_views_from(&[downloaded(&path, "Bad")], true);
+        let view = &views[0];
+        assert!(!view.runnable);
+        assert!(view.reason.contains("inkling2_loop"), "{}", view.reason);
+        assert!(view.reason.contains(LLAMA_BUILD), "{}", view.reason);
+        assert_eq!(view.architecture.as_deref(), Some("inkling2_loop"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn downloaded_supported_architecture_is_runnable_when_llama_exists() {
+        let path = test_gguf("good", "llama");
+        let views = downloaded_views_from(&[downloaded(&path, "Good")], true);
+        let view = &views[0];
+        assert!(view.runnable, "{}", view.reason);
+        assert_eq!(view.architecture.as_deref(), Some("llama"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn downloaded_missing_file_is_not_runnable() {
+        let missing = std::env::temp_dir().join("simplestudio-models-missing.gguf");
+        let _ = std::fs::remove_file(&missing);
+        let views = downloaded_views_from(&[downloaded(&missing, "Missing")], true);
+        assert!(!views[0].runnable);
+        assert!(views[0].reason.contains("missing"), "{}", views[0].reason);
+    }
+
+    #[test]
+    fn downloaded_mmproj_or_clip_files_are_not_runnable() {
+        let path = test_gguf("clip", "clip");
+        let mut projector = downloaded(&path, "Projector");
+        projector.file = "mmproj-model.gguf".to_string();
+        let views = downloaded_views_from(&[projector], true);
+        assert!(!views[0].runnable);
+        assert!(
+            views[0].reason.to_lowercase().contains("projector"),
+            "{}",
+            views[0].reason
+        );
+        let _ = std::fs::remove_file(path);
+
+        let path = test_gguf("mmproj-name", "llama");
+        let mut named_mmproj = downloaded(&path, "Named mmproj");
+        named_mmproj.file = "mmproj-llama.gguf".to_string();
+        let views = downloaded_views_from(&[named_mmproj], true);
+        assert!(!views[0].runnable);
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn runnability_uses_the_pinned_architecture_list() {

@@ -19,6 +19,20 @@ use crate::settings::AppSettings;
 use super::set_llama;
 
 /// How long `wait_until_ready` waits for `/health` to answer 200.
+/// Carry the last lines of llama-server output into a load failure so the UI
+/// can show a searchable message instead of a generic timeout.
+fn recent_llama_output(since: &str) -> String {
+    let lines = crate::logs::tail_source_since("llama", since, 8)
+        .into_iter()
+        .map(|line| line.line)
+        .collect::<Vec<_>>();
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\nRecent llama-server output:\n{}", lines.join("\n"))
+    }
+}
+
 pub const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -42,6 +56,8 @@ pub struct LlamaCppAdapter {
     pub port: u16,
     pub model_path: Option<String>,
     child: Mutex<Option<Child>>,
+    readers: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    started_at: String,
     client: Client,
 }
 
@@ -62,6 +78,7 @@ impl LlamaCppAdapter {
         }
 
         let args = build_args(&model_path, port, threads);
+        let started_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut child = Command::new(&path)
             .args(&args)
             .stdin(Stdio::null())
@@ -71,11 +88,12 @@ impl LlamaCppAdapter {
             .with_context(|| format!("failed to spawn {path}"))?;
 
         let pid = child.id();
+        let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            crate::logs::spawn_reader("llama", stdout);
+            readers.push(crate::logs::spawn_reader("llama", stdout));
         }
         if let Some(stderr) = child.stderr.take() {
-            crate::logs::spawn_reader("llama", stderr);
+            readers.push(crate::logs::spawn_reader("llama", stderr));
         }
         crate::logs::push(
             "app",
@@ -97,6 +115,8 @@ impl LlamaCppAdapter {
             port,
             model_path: Some(model_path),
             child: Mutex::new(Some(child)),
+            readers: Mutex::new(readers),
+            started_at,
             client: Client::new(),
         };
         // On failure the adapter is dropped, which kills the child.
@@ -112,6 +132,18 @@ impl LlamaCppAdapter {
         format!("http://127.0.0.1:{}/v1/chat/completions", self.port)
     }
 
+    /// Join the stdout/stderr readers once the child has exited, so the last
+    /// diagnostics are in the log buffer before an error is rendered.
+    fn join_readers(&self) {
+        let handles = {
+            let mut guard = self.readers.lock().unwrap_or_else(|err| err.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+
     /// Poll `/health` until it returns 200 or `timeout` elapses.
     pub async fn wait_until_ready(&self, timeout: Duration) -> Result<()> {
         let url = self.health_url();
@@ -123,9 +155,11 @@ impl LlamaCppAdapter {
             // check a foreign server on the same port could answer /health and
             // make a dead spawn look successful.
             if !self.is_alive() {
+                self.join_readers();
                 bail!(
-                    "llama-server exited before becoming ready (is port {} already in use?)",
-                    self.port
+                    "llama-server exited before becoming ready (is port {} already in use?){}",
+                    self.port,
+                    recent_llama_output(&self.started_at)
                 );
             }
             match self.client.get(&url).send().await {
@@ -142,8 +176,9 @@ impl LlamaCppAdapter {
 
         let last = failures.pop().unwrap_or_else(|| "no response".to_string());
         Err(anyhow!(
-            "llama-server at {url} not ready within {}s ({last})",
-            timeout.as_secs()
+            "llama-server at {url} not ready within {}s ({last}){}",
+            timeout.as_secs(),
+            recent_llama_output(&self.started_at)
         ))
     }
 
@@ -200,11 +235,11 @@ impl LlamaCppAdapter {
         });
         let stream_body = Body::from_stream(chunks);
 
-        Ok(Response::builder()
+        Response::builder()
             .status(status)
             .header(CONTENT_TYPE, content_type)
             .body(stream_body)
-            .context("build proxy response")?)
+            .context("build proxy response")
     }
 
     /// True when the tracked child has not exited yet.
@@ -270,6 +305,8 @@ impl LlamaCppAdapter {
                     .spawn()
                     .expect("spawn sleep for test"),
             )),
+            readers: Mutex::new(Vec::new()),
+            started_at: String::new(),
             client: Client::new(),
         }
     }
@@ -323,6 +360,8 @@ mod tests {
             port: 4321,
             model_path: Some("/tmp/models/model.gguf".to_string()),
             child: Mutex::new(None),
+            readers: Mutex::new(Vec::new()),
+            started_at: String::new(),
             client: Client::new(),
         };
 
@@ -360,6 +399,8 @@ mod tests {
             port,
             model_path: Some("/tmp/models/model.gguf".to_string()),
             child: Mutex::new(None),
+            readers: Mutex::new(Vec::new()),
+            started_at: String::new(),
             client: Client::new(),
         };
         let messages = vec![json!({ "role": "user", "content": "hi" })];

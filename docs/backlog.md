@@ -1,27 +1,31 @@
 # SimpleStudio backlog and requirements status
 
-Status: living document. Last updated 2026-11-28.
+Status: living document. Last updated 2026-12-01.
 This file exists so nothing discussed is silently dropped. It is a plan, not a claim that
 anything below is built. `DONE` means verified in this repo; `OPEN` means not built.
 
 ## Current verified state (2026-11-28)
 
-- Rust suite: 51 library + 1 binary + 26 integration tests, all passing.
-- Frontend: 21 app + 8 Markdown tests pass; contract script run at session end.
+- Rust suite: 103 library + 1 binary + integration tests, all passing on 2026-12-01.
+- Contract script `tests/frontend_real.sh` passes; CI workflow added.
 - llama.cpp GGUF chat works with LFM3-1.7B and LFM3-Omni-2B. Inkling is unsupported by
   the pinned b12359 build (`inkling2_loop`) and must not be loaded.
 - MLX chat works with `gemma-4-12B-it-qat-uncensored-heretic-mlx-4Bit` through the real
   `mlx_lm server`: load, streamed chat, reasoning display, unload, force-quit orphan
   reaping. The 27B Ternary Bonsai model is detected as runnable but has not been run;
   Inkling MLX is rejected (`inkling2_loop`).
-- Chats persist in the webview's `localStorage`; reasoning is persisted, images are not
-  and the image button is hidden.
+- The UI is server-rendered HTML/CSS with no client-side JavaScript.
+- Chats persist as versioned JSON under `Application Support/SimpleStudio/chats/`, with
+  rename, delete, and JSON/Markdown export to `~/Downloads/SimpleStudio/`.
+- Per-chat max tokens, temperature, and stop sequences are saved with the chat.
+- Downloaded GGUF headers are checked against the pinned llama.cpp build; load errors
+  include the architecture, build, and recent engine output.
 - UI audit fixes landed: sidebar reopen/persistence, actionable errors, GGUF binary gate,
   unload error propagation, external-link handling, logs scroll/copy feedback, MLX
   auto-start UI, reasoning persistence, storage-quota warning, app-like selection rules,
   and accessibility labels/focus styles.
 - API binds loopback only; no auth token yet.
-- The UI is still the plain functional shell; a visual redesign is deliberately pinned.
+- Streaming is still absent from the no-JS chat UI.
 
 ## Done this session (top 5 foundation)
 
@@ -55,7 +59,8 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
 - [ ] Replace `ps`/`kill`-via-`PATH` reaper with robust process identity (start time/argv).
 - [ ] Verify `/health` responder belongs to the spawned child (port TOCTOU).
 - [ ] Remove or fully harden dormant image handlers.
-- [ ] Chat retention/clear/export controls; decide ephemeral mode.
+- [x] Chat retention/clear/export controls; chats are persistent by default, with delete
+      and JSON/Markdown export. Ephemeral mode is not implemented.
 - [ ] Add LICENSE, NOTICE, SPDX, SBOM, third-party notices, model licenses/provenance,
       asset licenses, trademark/branding decision, contributor rights.
 - [ ] Fill privacy placeholders `[CONTACT]`, `[JURISDICTION]`, `[EFFECTIVE DATE]`,
@@ -86,14 +91,15 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
       default; prompt-injection safe; token-budget tests at 1k/4k/8k contexts.
 - [ ] Safe default model; never default to an unsupported model.
 - [ ] RAM/context watchdog and resource guardrails.
-- [ ] Persisted chat store beyond localStorage (export/delete/retention) if required.
+- [x] Persisted chat store beyond localStorage: versioned JSON files with export/delete.
 
 ### Packaging, quality, operations
 
 - [ ] DMG, real icon, `bundle.active=true`, signing, notarization, update policy.
 - [ ] Real-browser/webview tests; human click-through checklist.
 - [ ] Mutation-check every new guardrail; keep adversarial tests.
-- [ ] CI: build, test, clippy, fmt, contract, security audit, docs checks.
+- [x] CI basics: fmt, clippy (lib/bin), tests, contract script. Still open: security
+      audit (`cargo audit`/`cargo deny`), docs checks, and a real webview test.
 - [ ] Accessibility (keyboard, screen reader, contrast, focus, reduced motion, scaling).
 - [ ] i18n/RTL/Unicode.
 - [ ] Backups, migrations, downgrade safety, uninstall/data deletion.
