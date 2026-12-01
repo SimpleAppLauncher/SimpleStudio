@@ -2174,3 +2174,13 @@ body.download-body.page-body {
   background: var(--green-soft);
   color: var(--green);
 }
+
+/* LM Studio-style no-JS downloader */
+.download-search-panel { margin: 0 0 12px; padding: 12px; }
+.download-search-panel h2 { margin: 0 0 6px; font-size: 0.95rem; }
+.download-search-panel .download-form { margin-top: 8px; }
+.model-meta-link, .model-meta a { color: var(--accent); text-decoration: none; }
+.model-meta-link:hover, .model-meta a:hover { text-decoration: underline; }
+@media (min-width: 720px) {
+  .download-search-panel .download-form { grid-template-columns: minmax(0, 1fr) auto; }
+}

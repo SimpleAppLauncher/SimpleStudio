@@ -347,7 +347,8 @@ async fn download_search(Form(form): Form<DownloadSearchForm>) -> Redirect {
         .map(str::trim)
         .filter(|v| !v.is_empty())
     {
-        return Redirect::to(&format!("/ui/download?repo={}", encode_component(repo)));
+        let repo = normalize_hf_repo_input(repo).unwrap_or_else(|| repo.to_string());
+        return Redirect::to(&format!("/ui/download?repo={}", encode_component(&repo)));
     }
     let q = form.q.as_deref().unwrap_or("").trim();
     Redirect::to(&format!("/ui/download?q={}", encode_component(q)))
@@ -371,6 +372,46 @@ async fn download_start(Form(form): Form<DownloadStartForm>) -> Redirect {
             encode_component(&err.to_string())
         )),
     }
+}
+
+fn normalize_hf_repo_input(input: &str) -> Option<String> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+
+    let input = input
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(input)
+        .trim_end_matches('/');
+    let rest = input
+        .strip_prefix("https://huggingface.co/")
+        .or_else(|| input.strip_prefix("http://huggingface.co/"))
+        .or_else(|| input.strip_prefix("huggingface.co/"))
+        .unwrap_or(input);
+
+    // Hugging Face repo ids are exactly owner/model. Anything after that
+    // (tree/main, resolve/main, a file name, etc.) is not part of the repo id.
+    let mut parts = rest.split('/').filter(|part| !part.is_empty());
+    let owner = parts.next()?;
+    let model = parts.next()?;
+
+    if owner.is_empty()
+        || model.is_empty()
+        || owner.contains(char::is_whitespace)
+        || model.contains(char::is_whitespace)
+    {
+        return None;
+    }
+
+    // A bare keyword (one segment) is not a repo id; download_search still
+    // handles keyword search separately.
+    Some(format!("{owner}/{model}"))
+}
+
+fn hf_model_url(repo: &str) -> String {
+    format!("https://huggingface.co/{repo}")
 }
 
 fn encode_component(value: &str) -> String {
@@ -1389,7 +1430,8 @@ fn download_html(
     <span class="fit-badge {fit_class}">{fit_label}</span>
   </header>
   <p class="model-blurb">{blurb}</p>
-  <p class="model-meta">Recommended file: {file} · {size}</p>
+  <p class="model-meta">Recommended file: {file} · {size} · 4-bit Q4_K_M or higher when your Mac can run it</p>
+  <p class="model-meta"><a href="{hf_url}">View on Hugging Face</a></p>
   {downloaded_note}
   <div class="model-actions">
     <form method="POST" action="/ui/download/start" aria-label="Download {name}">
@@ -1408,6 +1450,7 @@ fn download_html(
             blurb = escape_html(&model.blurb),
             file = escape_html(&model.file),
             size = catalog::size_label(model.size),
+            hf_url = escape_html(&hf_model_url(&model.repo)),
             downloaded_note = downloaded_note,
             alternatives_block = alternatives_block,
         )
@@ -1437,23 +1480,21 @@ fn download_html(
   {notice}
   <div class="download-workspace">
     <aside class="model-browser" aria-label="Local model catalog" aria-describedby="models-description">
+      <section class="panel download-panel download-search-panel" aria-label="Search Hugging Face repositories">
+        <h2>Find any GGUF model</h2>
+        <p class="hint">Keyword, <code>owner/model</code>, or full Hugging Face URL. Choose 4-bit or higher if your Mac can handle it.</p>
+        <form method="post" action="/ui/download/search" class="download-form" aria-label="Search Hugging Face">
+          <label class="field wide" for="hugging-face-query"><span>Search Hugging Face</span><input id="hugging-face-query" name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF" autocomplete="off"></label>
+          <button class="button" type="submit">Search</button>
+        </form>
+        <form method="post" action="/ui/download/search" class="download-form" aria-label="Open repository">
+          <label class="field wide" for="repository-id"><span>Or paste a repository id / URL</span><input id="repository-id" name="repo" value="{repo}" placeholder="owner/model-GGUF or https://huggingface.co/owner/model-GGUF" autocomplete="off"></label>
+          <button class="button" type="submit">Open repository</button>
+        </form>
+      </section>
+      {result_block}
+      {file_block}
       <div class="model-browser-list" tabindex="0" aria-label="Scrollable models">{catalog_block}</div>
-      <details class="search-details">
-        <summary>Search all of Hugging Face</summary>
-        <p class="hint">Advanced: find another GGUF repository by name or paste its id.</p>
-        <section class="panel download-panel" aria-label="Search Hugging Face repositories">
-          <form method="post" action="/ui/download/search" class="download-form" aria-label="Search Hugging Face">
-            <label class="field wide" for="hugging-face-query"><span>Search Hugging Face</span><input id="hugging-face-query" name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF" autocomplete="off"></label>
-            <button class="button" type="submit">Search</button>
-          </form>
-          <form method="post" action="/ui/download/search" class="download-form" aria-label="Open repository">
-            <label class="field wide" for="repository-id"><span>Or paste a repository id</span><input id="repository-id" name="repo" value="{repo}" placeholder="owner/model-GGUF" autocomplete="off"></label>
-            <button class="button" type="submit">Open repository</button>
-          </form>
-        </section>
-        {result_block}
-        {file_block}
-      </details>
       <section class="download-section downloaded-section" aria-labelledby="downloaded-models-title">
         <h2 id="downloaded-models-title">Downloaded models</h2>
         {downloaded_block}
@@ -1678,6 +1719,35 @@ mod tests {
     }
 
     #[test]
+    fn hf_repo_input_accepts_keywords_urls_and_ids() {
+        assert_eq!(normalize_hf_repo_input("llama"), None);
+        assert_eq!(
+            normalize_hf_repo_input("owner/model"),
+            Some("owner/model".to_string())
+        );
+        assert_eq!(
+            normalize_hf_repo_input("https://huggingface.co/owner/model-GGUF"),
+            Some("owner/model-GGUF".to_string())
+        );
+        assert_eq!(
+            normalize_hf_repo_input("https://huggingface.co/owner/model-GGUF/tree/main"),
+            Some("owner/model-GGUF".to_string())
+        );
+        assert_eq!(
+            normalize_hf_repo_input(
+                "https://huggingface.co/owner/model-GGUF/resolve/main/model.Q4_K_M.gguf"
+            ),
+            Some("owner/model-GGUF".to_string())
+        );
+        assert_eq!(normalize_hf_repo_input(""), None);
+        assert_eq!(normalize_hf_repo_input("   "), None);
+        assert_eq!(
+            hf_model_url("owner/model-GGUF"),
+            "https://huggingface.co/owner/model-GGUF".to_string()
+        );
+    }
+
+    #[test]
     fn html_escaping_blocks_markup_and_attribute_breakout() {
         let escaped = escape_html(r#"<script>alert("x")</script> & 'quoted'"#);
         assert_eq!(
@@ -1877,6 +1947,38 @@ mod tests {
         assert!(page.contains("class=\"button primary download-primary\""));
         assert!(page.contains("method=\"POST\""));
         assert!(page.contains("action=\"/ui/download/start\""));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn downloader_surfaces_visible_hf_search_and_quantization_choices() {
+        let models = [synthetic_model("First model")];
+        let page = download_html(
+            &AppSettings::default(),
+            None,
+            &models,
+            "",
+            "",
+            &[],
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert!(page.contains("action=\"/ui/download/search\""));
+        assert!(page.contains("name=\"q\""));
+        assert!(page.contains("name=\"repo\""));
+        assert!(page.contains("Q4_K_M") || page.contains("Other sizes"));
+        assert!(page.contains("4-bit"));
+        assert!(page.contains("1.0 KB"));
+        assert!(
+            page.find("action=\"/ui/download/search\"")
+                .unwrap_or(usize::MAX)
+                < page.find("<details").unwrap_or(usize::MAX)
+        );
         assert!(!page.contains("<script"));
     }
 
