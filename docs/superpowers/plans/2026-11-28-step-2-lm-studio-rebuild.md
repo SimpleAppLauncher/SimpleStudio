@@ -71,7 +71,7 @@
 - [ ] **Step 1:** Run `cargo fmt`, `cargo fmt --check`, `cargo clippy --lib --bins -- -D warnings`, `cargo test -- --test-threads=1`, `sh tests/frontend_real.sh`, `git diff --check`. Read outputs.
 - [ ] **Step 2:** Run `sh tests/frontend_real.sh`. Expected no `<script>`, no `.app-body` scroll regression.
 - [ ] **Step 3:** Update README screenshot section: `docs/screenshot.png` placeholder; step2 no-notarization; DMG/PKG; right-click Open; `xattr -dr com.apple.quarantine /Applications/SimpleStudio.app`. Do not invent screenshot.
-- [ ] **Step 4:** Build `LLAMA_DIR=/Users/giathinh/code/SimpleStudio/assets/llama ./scripts/build_macos_release.sh`. Expected `dist/SimpleStudio.app`, DMG, PKG, `SHA256SUMS.txt`, ad-hoc codesign, not notarized.
-- [ ] **Step 5:** Verify sizes <500MB, `codesign --verify --deep --strict`, `hdiutil verify`, `pkgutil --check-signature`, `shasum -a 256 -c dist/SHA256SUMS.txt`. 
+- [ ] **Step 4:** Build `LLAMA_DIR=/Users/giathinh/code/SimpleStudio/assets/llama ./scripts/build_macos_release.sh`. Expected `dist/SimpleStudio.app`, DMG, PKG, `SHA256SUMS.txt`, ad-hoc app signature, unsigned PKG, no notarization.
+- [ ] **Step 5:** Verify sizes <500MB, `codesign --verify --deep --strict`, `hdiutil verify`, record `pkgutil --check-signature` PKG `no signature`, `cd dist && shasum -a 256 -c SHA256SUMS.txt`.
 - [ ] **Step 6:** Real-app smoke on fresh HOME if possible; no GUI visual claim. State what wasn't checked.
-- [ ] **Step 7:** Commit docs + artifacts. No upload. Final review + finishing branch. Report exact paths/sizes, tests, no notarization, unverified GUI.
+- [ ] **Step 7:** Commit docs. Rebuilt artifacts stay local `dist/`; no upload. Final review + finishing branch. Report exact paths/sizes, tests, no notarization, unverified GUI.

@@ -2184,3 +2184,11 @@ body.download-body.page-body {
 @media (min-width: 720px) {
   .download-search-panel .download-form { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* Built-in server docs: page-level scroll is disabled; docs scroll internally. */
+.docs-scroll {
+    min-height: 0;
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}

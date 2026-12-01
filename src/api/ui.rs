@@ -305,7 +305,7 @@ async fn download_page(Query(query): Query<DownloadQuery>) -> Html<String> {
         .as_deref()
         .filter(|value| !value.trim().is_empty())
     {
-        match downloads::repo_files(repo).await {
+        match downloads::repo_files_with_sizes(repo).await {
             Ok(found) => files = found,
             Err(err) => error = Some(err.to_string()),
         }
@@ -1265,7 +1265,7 @@ fn download_html(
     catalog_models: &[catalog::CatalogModel],
     repo: &str,
     query: &str,
-    files: &[String],
+    files: &[(String, u64)],
     results: &[String],
     done: bool,
     done_repo: Option<&str>,
@@ -1291,16 +1291,30 @@ fn download_html(
 
     let file_rows = files
         .iter()
-        .map(|name| {
+        .map(|(name, size)| {
+            let fit = catalog::fit_for(*size, memory);
+            let size_label = if *size == 0 {
+                "size unknown".to_string()
+            } else {
+                downloads::human_size(*size)
+            };
+            let recommended = if name.to_ascii_uppercase().contains("Q4_K_M") {
+                r#" <span class="fit-badge fit-great">Recommended</span>"#
+            } else {
+                ""
+            };
             format!(
                 r#"<form method="post" action="/ui/download/start" class="result-row">
   <input type="hidden" name="repo" value="{}">
   <input type="hidden" name="file" value="{}">
-  <button class="result download-result" type="submit"><span>{}</span><small>Download</small></button>
+  <button class="result download-result" type="submit"><span>{}</span><small>Download · {} · {}</small>{}</button>
 </form>"#,
                 escape_html(repo),
                 escape_html(name),
-                escape_html(name)
+                escape_html(name),
+                escape_html(&size_label),
+                escape_html(fit.label()),
+                recommended
             )
         })
         .collect::<String>();
@@ -1625,8 +1639,8 @@ fn server_docs_html(settings: &AppSettings) -> String {
 <title>Server docs · SimpleStudio</title>
 <link rel="stylesheet" href="/ui/app.css">
 </head>
-<body class="page-body">
-<main class="page wide-page" aria-labelledby="server-docs-title">
+<body class="app-body">
+<main class="page wide-page docs-scroll" aria-labelledby="server-docs-title">
   <a class="back-link" href="/"><span aria-hidden="true">←</span> Back to chat</a>
   <header>
     <p class="eyebrow">Developer</p>
@@ -1931,6 +1945,9 @@ mod tests {
         assert!(!page.contains("<code>name</code> or <code>model</code>"));
         assert!(page.contains("POST /api/models/unload"));
         assert!(page.contains("http://127.0.0.1:1234/v1"));
+        assert!(page.contains("app-body"));
+        assert!(page.contains("docs-scroll"));
+        assert!(!page.contains("page-body"));
         assert!(!page.contains("<script"));
         assert!(!page.contains("api/v1"));
         assert!(!page.to_ascii_lowercase().contains("anthropic"));
@@ -2081,6 +2098,36 @@ mod tests {
         assert!(page.contains("method=\"POST\""));
         assert!(page.contains("action=\"/ui/download/start\""));
         assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn arbitrary_hf_repo_files_include_size_fit_and_recommendation() {
+        let models = [synthetic_model("First model")];
+        let files = vec![
+            ("model-Q8_0.gguf".to_string(), 2_097_152u64),
+            ("model-Q4_K_M.gguf".to_string(), 1_048_576u64),
+        ];
+        let page = download_html(
+            &AppSettings::default(),
+            Some(16 * 1024 * 1024 * 1024),
+            &models,
+            "owner/model-GGUF",
+            "",
+            &files,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert!(page.contains("model-Q4_K_M.gguf"));
+        assert!(page.contains("1.0 MB"));
+        assert!(page.contains("2.0 MB"));
+        assert!(page.contains("fit-badge"));
+        assert!(page.contains("Recommended"));
+        assert!(page.contains("name=\"file\" value=\"model-Q4_K_M.gguf\""));
     }
 
     #[test]

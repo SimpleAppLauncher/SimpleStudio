@@ -51,9 +51,9 @@ Both artifacts are under 500 MB.
 
 ### First launch (important)
 
-The current build is **ad-hoc signed, not notarized by Apple**. macOS will
-probably block it the first time. This is expected for an early open-source
-build.
+The current build has an **ad-hoc-signed app, an unsigned PKG, and no Apple
+notarization**. macOS will probably block it the first time. This is expected
+for an early open-source build.
 
 To open it anyway:
 
@@ -67,8 +67,8 @@ Or remove the quarantine flag from Terminal:
 xattr -dr com.apple.quarantine /Applications/SimpleStudio.app
 ```
 
-There is no Apple Developer notarization requirement for this build. Until then,
-only download SimpleStudio from this repository's Releases page.
+There is no Apple Developer notarization requirement for this build. Only
+download SimpleStudio from this repository's Releases page.
 
 ### Requirements
 
