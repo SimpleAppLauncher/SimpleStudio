@@ -74,6 +74,7 @@ pub fn router() -> Router {
         .route("/ui/download/start", post(download_start))
         .route("/ui/settings", get(settings_page).post(save_settings))
         .route("/ui/logs", get(logs_page))
+        .route("/ui/docs", get(server_docs_page))
 }
 
 pub async fn index() -> Response {
@@ -725,6 +726,15 @@ struct SettingsForm {
     mlx_port: Option<String>,
     auto_start_mlx: Option<String>,
     user_kind: Option<String>,
+    model_dirs: Option<String>,
+}
+
+fn parse_model_dirs(raw: &str) -> Vec<String> {
+    raw.split([',', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 async fn save_settings(Form(form): Form<SettingsForm>) -> Response {
@@ -767,6 +777,9 @@ async fn save_settings(Form(form): Form<SettingsForm>) -> Response {
     }
     settings.auto_start_llama = form.auto_start_llama.is_some();
     settings.auto_start_mlx = form.auto_start_mlx.is_some();
+    if let Some(raw_model_dirs) = form.model_dirs {
+        settings.model_dirs = parse_model_dirs(&raw_model_dirs);
+    }
     if let Some(kind) = form.user_kind {
         if matches!(kind.as_str(), "developer" | "nontechnical" | "unset") {
             settings.user_kind = kind;
@@ -937,6 +950,7 @@ fn server_control(
       <nav aria-label="Developer links">
         <a href="/ui/logs">Logs</a>
         <a href="/ui/settings">Engine &amp; ports</a>
+        <a href="/ui/docs">Server docs</a>
       </nav>
     </div>
   </details>
@@ -1559,6 +1573,7 @@ fn settings_html(settings: &AppSettings) -> String {
       <label class="field" for="llama-threads"><span>llama.cpp threads</span><input id="llama-threads" type="text" name="llama_threads" value="{threads}" inputmode="numeric" autocomplete="off"></label>
       <label class="field wide" for="llama-server-path"><span>llama-server path</span><input id="llama-server-path" type="text" name="llama_server_path" value="{llama_path}" placeholder="/path/to/llama-server" autocomplete="off"></label>
       <label class="field wide" for="mlx-python-path"><span>MLX Python path</span><input id="mlx-python-path" type="text" name="mlx_python_path" value="{mlx_path}" placeholder="Optional" autocomplete="off"></label>
+      <label class="field wide" for="model-dirs"><span>Models directory</span><textarea id="model-dirs" name="model_dirs" rows="2" placeholder="~/.lmstudio/models, /path/to/other-models">{model_dirs}</textarea></label>
     </div>
     <label class="check" for="auto-start-llama"><input id="auto-start-llama" type="checkbox" name="auto_start_llama" value="on" {auto_llama}> Start llama.cpp when SimpleStudio opens</label>
     <label class="check" for="auto-start-mlx"><input id="auto-start-mlx" type="checkbox" name="auto_start_mlx" value="on" {auto_mlx}> Start MLX when SimpleStudio opens</label>
@@ -1584,9 +1599,90 @@ fn settings_html(settings: &AppSettings) -> String {
         threads = settings.llama_threads,
         llama_path = escape_html(settings.llama_server_path.as_deref().unwrap_or("")),
         mlx_path = escape_html(settings.mlx_python_path.as_deref().unwrap_or("")),
+        model_dirs = escape_html(&settings.model_dirs.join(", ")),
         auto_llama = checked(settings.auto_start_llama),
         auto_mlx = checked(settings.auto_start_mlx),
         theme_class = theme_class(settings),
+    )
+}
+
+async fn server_docs_page() -> Html<String> {
+    Html(server_docs_html(&AppSettings::load()))
+}
+
+fn server_docs_html(settings: &AppSettings) -> String {
+    let api_port = match bound_port() {
+        0 => settings.effective_port(),
+        port => port,
+    };
+    let endpoint = format!("http://127.0.0.1:{api_port}/v1");
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server docs · SimpleStudio</title>
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body class="page-body">
+<main class="page wide-page" aria-labelledby="server-docs-title">
+  <a class="back-link" href="/"><span aria-hidden="true">←</span> Back to chat</a>
+  <header>
+    <p class="eyebrow">Developer</p>
+    <h1 id="server-docs-title">Server docs</h1>
+    <p class="lede">SimpleStudio serves a local OpenAI-compatible API on <code>{endpoint}</code>. This page is served by SimpleStudio itself; no JavaScript is used. Served at <code>/ui/docs</code>.</p>
+  </header>
+
+  <section class="panel docs-panel" aria-labelledby="local-server">
+    <h2 id="local-server">Local server</h2>
+    <p>The API listener starts automatically on <code>127.0.0.1:{api_port}</code>. It stays local by default. The topbar <strong>Start server</strong> / <strong>Stop server</strong> buttons control the loaded model engine used by chat, not the API listener itself.</p>
+    <p>A chat request will fail clearly if no model is loaded. Load a model from the picker or call the model-management endpoints below.</p>
+  </section>
+
+  <section class="panel docs-panel" aria-labelledby="openai-compatible">
+    <h2 id="openai-compatible">OpenAI-compatible endpoints</h2>
+    <ul>
+      <li><code>GET /v1/models</code> — list models known to SimpleStudio.</li>
+      <li><code>POST /v1/chat/completions</code> — chat completions; OpenAI-style request JSON.</li>
+      <li><code>POST /api/models/load</code> — load a model; JSON <code>{{"name":"model"}}</code> or <code>{{"model":"model"}}</code>.</li>
+      <li><code>POST /api/models/unload</code> — unload the current model.</li>
+    </ul>
+    <pre><code>curl http://127.0.0.1:{api_port}/v1/chat/completions   -H "Content-Type: application/json"   -d '{{"model":"local-model","messages":[{{"role":"user","content":"Hello"}}],"max_tokens":256}}'</code></pre>
+  </section>
+
+  <section class="panel docs-panel" aria-labelledby="model-management">
+    <h2 id="model-management">Model management</h2>
+    <ul>
+      <li><code>GET /api/models</code> — model inventory with runnable state and reasons.</li>
+      <li><code>POST /api/models/load</code> — start a local GGUF/MLX model.</li>
+      <li><code>POST /api/models/unload</code> — stop the current model.</li>
+      <li><code>GET /api/backends</code> — backend/engine status.</li>
+      <li><code>GET /api/settings</code> — read current settings.</li>
+      <li><code>POST /api/settings</code> — save settings JSON. Local-only; no separate access control.</li>
+    </ul>
+  </section>
+
+  <section class="panel docs-panel" aria-labelledby="diagnostics">
+    <h2 id="diagnostics">Diagnostics</h2>
+    <ul>
+      <li><code>GET /api/status</code> — server/model status.</li>
+      <li><code>GET /api/logs</code> — recent app and engine logs.</li>
+      <li><a href="/ui/logs">Open logs page</a></li>
+      <li><a href="/ui/download">Open model downloader</a></li>
+      <li><a href="/ui/settings">Open settings</a></li>
+    </ul>
+  </section>
+
+  <section class="panel docs-panel" aria-labelledby="notes">
+    <h2 id="notes">What this is not</h2>
+    <p>This is not a full LM Studio clone. There is no separate remote server mode, no idle eviction, no streaming event API, no embeddings API, and no other compatibility family on this page. Keep the listener bound to localhost.</p>
+  </section>
+</main>
+</body>
+</html>"#,
+        endpoint = escape_html(&endpoint),
+        api_port = api_port,
     )
 }
 
@@ -1802,6 +1898,40 @@ mod tests {
         assert!(page.contains("We&#39;ll help you check") || page.contains("We'll help you check"));
         assert!(!page.contains("name=\"start_model\""));
         assert!(!page.contains("Continue and start chatting"));
+    }
+
+    #[test]
+    fn models_directory_setting_is_trimmed_comma_separated_and_omission_safe() {
+        let parsed = parse_model_dirs(" ~/models/a , /models/b,, \n ~/models/c , /models/d ");
+        assert_eq!(
+            parsed,
+            vec![
+                "~/models/a".to_string(),
+                "/models/b".to_string(),
+                "~/models/c".to_string(),
+                "/models/d".to_string(),
+            ]
+        );
+        assert!(parse_model_dirs("").is_empty());
+        let form: SettingsForm = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(form.model_dirs.is_none());
+    }
+
+    #[test]
+    fn server_docs_lists_only_real_local_api_and_no_js() {
+        let page = server_docs_html(&AppSettings::default());
+        assert!(page.contains("/ui/docs"));
+        assert!(page.contains("/v1/chat/completions"));
+        assert!(page.contains("/v1/models"));
+        assert!(page.contains("GET /api/status"));
+        assert!(page.contains("GET /api/logs"));
+        assert!(page.contains("POST /api/models/load"));
+        assert!(page.contains("POST /api/models/unload"));
+        assert!(page.contains("http://127.0.0.1:1234/v1"));
+        assert!(!page.contains("<script"));
+        assert!(!page.contains("api/v1"));
+        assert!(!page.to_ascii_lowercase().contains("anthropic"));
+        assert!(!page.to_ascii_lowercase().contains("auth token"));
     }
 
     #[test]

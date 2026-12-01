@@ -83,6 +83,8 @@ grep -q 'server-details' src/api/ui.rs || { echo "FAIL: developer server details
 grep -q 'form="model-form"' src/api/ui.rs || { echo "FAIL: server start does not submit model form"; fail=1; }
 grep -q '\.server-details' src/api/ui.css || { echo "FAIL: developer server details CSS missing"; fail=1; }
 grep -q 'action="/ui/settings"' src/api/ui.rs || { echo "FAIL: settings form missing"; fail=1; }
+grep -q 'name="model_dirs"' src/api/ui.rs || { echo "FAIL: models directory setting missing"; fail=1; }
+grep -q '"/ui/docs"' src/api/ui.rs || { echo "FAIL: built-in server docs missing"; fail=1; }
 grep -q 'action="/ui/download/search"' src/api/ui.rs || { echo "FAIL: model search form missing"; fail=1; }
 grep -q 'action="/ui/download/start"' src/api/ui.rs || { echo "FAIL: model download form missing"; fail=1; }
 grep -q 'model-card' src/api/ui.rs || { echo "FAIL: curated model catalog missing"; fail=1; }
