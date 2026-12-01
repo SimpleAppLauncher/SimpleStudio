@@ -2,9 +2,9 @@
 
 use std::net::TcpListener;
 
+mod common;
+
 use simple_studio::backend::llama::{build_args, LlamaCppAdapter};
-use simple_studio::models;
-use simple_studio::settings::AppSettings;
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -12,18 +12,6 @@ fn free_port() -> u16 {
         .local_addr()
         .unwrap()
         .port()
-}
-
-fn healthy_gguf() -> String {
-    let mut settings = AppSettings::default();
-    settings.llama_server_path =
-        Some("/Users/giathinh/.lmstudio/llama/llama-b12359/llama-server".to_string());
-    settings
-        .llama_server_path
-        .as_ref()
-        .and_then(|p| std::fs::metadata(p).ok())
-        .map(|_| settings.llama_server_path.unwrap())
-        .expect("llama-server binary exists")
 }
 
 #[tokio::test]
@@ -43,16 +31,22 @@ async fn adapter_spawns_and_serves_real_gguf() {
         ]
     );
 
-    let binary = healthy_gguf();
-    let model = models::model_views()
-        .into_iter()
-        .filter(|view| view.format == "gguf" && view.runnable)
-        .filter_map(|view| view.weights_path)
-        .find(|path| path.ends_with(".gguf") && std::path::Path::new(path).is_file())
-        .expect("a runnable real GGUF exists in the local inventory");
+    let Some(binary) = common::real_llama_server() else {
+        eprintln!(
+            "SKIP: real llama-server/GGUF not available; set SIMPLESTUDIO_LLAMA_SERVER and SIMPLESTUDIO_REAL_GGUF"
+        );
+        return;
+    };
+    let Some(model) = common::real_gguf_model() else {
+        eprintln!(
+            "SKIP: real llama-server/GGUF not available; set SIMPLESTUDIO_LLAMA_SERVER and SIMPLESTUDIO_REAL_GGUF"
+        );
+        return;
+    };
+    let model = model.display().to_string();
 
     let port = free_port();
-    let adapter = LlamaCppAdapter::spawn(binary, port, 4, model)
+    let adapter = LlamaCppAdapter::spawn(binary.display().to_string(), port, 4, model)
         .await
         .expect("spawn real llama-server");
 

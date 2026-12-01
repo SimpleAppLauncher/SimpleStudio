@@ -23,6 +23,7 @@ pub struct InstanceGuard {
 pub fn acquire(path: &Path) -> io::Result<Option<InstanceGuard>> {
     let file = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(path)?;
@@ -35,8 +36,7 @@ pub fn acquire(path: &Path) -> io::Result<Option<InstanceGuard>> {
 
 /// Take the lock in the app data directory.
 pub fn acquire_default() -> io::Result<Option<InstanceGuard>> {
-    let dir = AppSettings::data_dir()
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+    let dir = AppSettings::data_dir().map_err(|err| io::Error::other(err.to_string()))?;
     fs::create_dir_all(&dir)?;
     acquire(&dir.join("simplestudio.lock"))
 }

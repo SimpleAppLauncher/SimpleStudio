@@ -86,8 +86,8 @@ fn skip_value<R: Read>(reader: &mut R, value_type: u32, depth: u32) -> Result<()
     match value_type {
         0 | 1 | 7 => skip_bytes(reader, 1),
         2 | 3 => skip_bytes(reader, 2),
-        4 | 5 | 6 => skip_bytes(reader, 4),
-        10 | 11 | 12 => skip_bytes(reader, 8),
+        4..=6 => skip_bytes(reader, 4),
+        10..=12 => skip_bytes(reader, 8),
         8 => {
             read_string(reader)?;
             Ok(())

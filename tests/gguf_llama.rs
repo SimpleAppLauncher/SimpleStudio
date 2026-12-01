@@ -10,14 +10,15 @@
 //!      (`api::server::router()`), and
 //!   4. prints PASS/FAIL with any error, then stops the backend.
 //!
-//! If `llama-server` is not on disk, `scripts/fetch_llama.sh` is attempted
-//! first; the models are then exercised for real.
+//! If `llama-server` or a GGUF is not available, the test prints a SKIP line
+//! and returns; CI has neither.
+
+mod common;
 
 use std::{
     fs,
     net::TcpListener,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -41,34 +42,6 @@ fn inventory() -> Result<Value> {
         .join("models-inventory.json");
     let text = fs::read_to_string(&path).context("read models-inventory.json")?;
     serde_json::from_str(&text).context("parse models-inventory.json")
-}
-
-/// Candidate `llama-server` binaries: the standard fetch destination
-/// (`scripts/fetch_llama.sh` -> `~/.lmstudio/llama/...`) and any path
-/// configured in the app settings.
-fn llama_server_candidates() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        let fetch_root = PathBuf::from(&home).join(".lmstudio").join("llama");
-        // Direct path (some unpacks put it at the root of the fetch dir).
-        candidates.push(fetch_root.join("llama-server"));
-        // Any extracted release dir below the fetch root (e.g. llama-<release>/).
-        if let Ok(entries) = fs::read_dir(&fetch_root) {
-            for entry in entries.flatten() {
-                candidates.push(entry.path().join("llama-server"));
-            }
-        }
-    }
-    if let Some(path) = AppSettings::load().llama_server_path {
-        candidates.push(PathBuf::from(path));
-    }
-    candidates
-}
-
-fn find_llama_server() -> Option<PathBuf> {
-    llama_server_candidates()
-        .into_iter()
-        .find(|path| path.exists())
 }
 
 /// Snapshot of `settings.json` before the E2E runs (restored afterwards, so
@@ -223,31 +196,14 @@ async fn try_chat_completion(api_port: u16) -> Result<()> {
 
 #[tokio::test]
 async fn gguf_llama_e2e() {
+    if !common::require_real_llama() {
+        return;
+    }
+    let Some(binary) = common::real_llama_server() else {
+        return;
+    };
     isolate_home();
     let settings_snapshot = snapshot_settings();
-    let binary = match find_llama_server() {
-        Some(path) => path,
-        None => {
-            eprintln!("llama-server not found; running scripts/fetch_llama.sh ...");
-            let output = Command::new("sh")
-                .arg("scripts/fetch_llama.sh")
-                .current_dir(manifest_dir())
-                .output();
-            match output {
-                Ok(out) if out.status.success() => {
-                    eprint!("{}", String::from_utf8_lossy(&out.stdout));
-                }
-                Ok(out) => {
-                    eprintln!(
-                        "scripts/fetch_llama.sh failed:\n{}",
-                        String::from_utf8_lossy(&out.stderr)
-                    );
-                }
-                Err(err) => eprintln!("failed to run scripts/fetch_llama.sh: {err}"),
-            }
-            find_llama_server().expect("llama-server binary not found")
-        }
-    };
 
     println!("llama-server binary: {}", binary.display());
 

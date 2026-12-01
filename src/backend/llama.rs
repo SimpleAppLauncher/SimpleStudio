@@ -216,11 +216,11 @@ impl LlamaCppAdapter {
         });
         let stream_body = Body::from_stream(chunks);
 
-        Ok(Response::builder()
+        Response::builder()
             .status(status)
             .header(CONTENT_TYPE, content_type)
             .body(stream_body)
-            .context("build proxy response")?)
+            .context("build proxy response")
     }
 
     /// True when the tracked child has not exited yet.

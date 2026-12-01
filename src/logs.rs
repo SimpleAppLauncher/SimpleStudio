@@ -149,7 +149,7 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 /// One pushed line stays one disk line.
 fn sanitize(s: &str) -> String {
-    s.replace('\n', " ").replace('\r', " ")
+    s.replace(['\n', '\r'], " ")
 }
 
 /// Newest `limit` lines, oldest first (the order a terminal would show).

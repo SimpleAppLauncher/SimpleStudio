@@ -703,8 +703,7 @@ async fn logs_page() -> Html<String> {
 }
 
 fn onboarding_page() -> String {
-    format!(
-        r#"<!doctype html>
+    r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -740,7 +739,7 @@ fn onboarding_page() -> String {
 </main>
 </body>
 </html>"#
-    )
+    .to_string()
 }
 
 fn theme_class(settings: &AppSettings) -> &'static str {
@@ -1094,6 +1093,7 @@ fn chat_page_with(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn download_html(
     settings: &AppSettings,
     memory: Option<u64>,
