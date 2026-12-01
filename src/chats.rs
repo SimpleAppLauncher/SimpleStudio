@@ -142,7 +142,9 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     let tmp = path.with_extension(format!(
         "{}.tmp",
-        path.extension().and_then(|ext| ext.to_str()).unwrap_or("json")
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("json")
     ));
     let result = (|| -> Result<()> {
         let mut file = OpenOptions::new()
@@ -239,7 +241,10 @@ pub fn list_in(dir: &Path) -> Result<Vec<ChatSummary>> {
                 );
             }
             Err(err) => {
-                crate::logs::push("chats", format!("Skipping chat {}: {}", path.display(), err));
+                crate::logs::push(
+                    "chats",
+                    format!("Skipping chat {}: {}", path.display(), err),
+                );
             }
         }
     }
@@ -314,6 +319,30 @@ fn markdown(chat: &Chat) -> String {
         out.push_str(&format!("**{role}:** {}\n\n", message.content));
     }
     out
+}
+
+pub fn create(title: Option<&str>) -> Result<Chat> {
+    create_in(&chats_dir()?, title)
+}
+
+pub fn list() -> Result<Vec<ChatSummary>> {
+    list_in(&chats_dir()?)
+}
+
+pub fn load(id: &str) -> Result<Chat> {
+    load_in(&chats_dir()?, id)
+}
+
+pub fn save(chat: &mut Chat) -> Result<()> {
+    save_in(&chats_dir()?, chat)
+}
+
+pub fn delete(id: &str) -> Result<()> {
+    delete_in(&chats_dir()?, id)
+}
+
+pub fn rename(id: &str, title: &str) -> Result<Chat> {
+    rename_in(&chats_dir()?, id, title)
 }
 
 pub fn export_to(dir: &Path, chat: &Chat, format: ExportFormat) -> Result<PathBuf> {

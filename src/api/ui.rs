@@ -5,7 +5,7 @@
 
 use axum::{
     body::to_bytes,
-    extract::{Form, Query},
+    extract::{Form, Path, Query},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -15,19 +15,42 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 
-use crate::{api::server::bound_port, backend, catalog, downloads, models, settings::AppSettings};
+use crate::{
+    api::server::bound_port, backend, catalog, chats, downloads, models, settings::AppSettings,
+};
 
 const CSS: &str = include_str!("ui.css");
 
 #[derive(Clone, Debug)]
-struct ChatLine {
-    role: String,
-    content: String,
+pub struct PageNotice {
+    pub kind: NoticeKind,
+    pub message: String,
 }
 
-fn chat_history() -> &'static Mutex<Vec<ChatLine>> {
-    static HISTORY: OnceLock<Mutex<Vec<ChatLine>>> = OnceLock::new();
-    HISTORY.get_or_init(|| Mutex::new(Vec::new()))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    Error,
+    Success,
+}
+
+fn notice_store() -> &'static Mutex<Option<PageNotice>> {
+    static NOTICE: OnceLock<Mutex<Option<PageNotice>>> = OnceLock::new();
+    NOTICE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn set_notice(kind: NoticeKind, message: impl Into<String>) {
+    let mut slot = notice_store().lock().unwrap_or_else(|err| err.into_inner());
+    *slot = Some(PageNotice {
+        kind,
+        message: message.into(),
+    });
+}
+
+pub fn take_notice() -> Option<PageNotice> {
+    notice_store()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .take()
 }
 
 pub fn router() -> Router {
@@ -35,8 +58,15 @@ pub fn router() -> Router {
         .route("/", get(index))
         .route("/ui/app.css", get(css))
         .route("/ui/onboarding", post(onboarding))
-        .route("/ui/new-chat", post(new_chat))
-        .route("/ui/chat", post(send_chat))
+        .route("/ui/new-chat", get(draft_page))
+        .route("/ui/chat", post(create_chat))
+        .route("/ui/chat/{id}", get(chat_route).post(send_chat))
+        .route("/ui/chat/{id}/rename", post(rename_chat))
+        .route(
+            "/ui/chat/{id}/delete",
+            get(delete_confirm).post(delete_chat),
+        )
+        .route("/ui/chat/{id}/export", post(export_chat))
         .route("/ui/model/load", post(load_model))
         .route("/ui/model/unload", post(unload_model))
         .route("/ui/download", get(download_page))
@@ -46,12 +76,20 @@ pub fn router() -> Router {
         .route("/ui/logs", get(logs_page))
 }
 
-async fn index() -> Html<String> {
+pub async fn index() -> Response {
     let settings = AppSettings::load();
-    if settings.onboarded {
-        Html(chat_page(&settings))
-    } else {
-        Html(onboarding_page())
+    if !settings.onboarded {
+        return Html(onboarding_page()).into_response();
+    }
+    match chats::list() {
+        Ok(summaries) => match summaries.first() {
+            Some(chat) => Redirect::to(&format!("/ui/chat/{}", chat.id)).into_response(),
+            None => Redirect::to("/ui/new-chat").into_response(),
+        },
+        Err(err) => {
+            set_notice(NoticeKind::Error, format!("Could not load chats: {err}"));
+            Redirect::to("/ui/new-chat").into_response()
+        }
     }
 }
 
@@ -77,12 +115,145 @@ async fn onboarding(Form(form): Form<OnboardingForm>) -> Redirect {
     Redirect::to("/")
 }
 
-async fn new_chat() -> Redirect {
-    chat_history()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .clear();
+pub async fn draft_page() -> Html<String> {
+    let settings = AppSettings::load();
+    Html(chat_page(&settings, None, take_notice()))
+}
+
+pub async fn chat_route(Path(id): Path<String>) -> Response {
+    let settings = AppSettings::load();
+    match chats::load(&id) {
+        Ok(chat) => Html(chat_page(&settings, Some(&chat), take_notice())).into_response(),
+        Err(err) => {
+            set_notice(NoticeKind::Error, format!("Could not open chat: {err}"));
+            Redirect::to("/").into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameForm {
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExportForm {
+    format: String,
+}
+
+fn target_redirect(return_to: Option<&str>) -> Redirect {
+    let target = return_to.unwrap_or("").trim();
+    if target == "new" || target.is_empty() {
+        if target == "new" {
+            return Redirect::to("/ui/new-chat");
+        }
+        return Redirect::to("/");
+    }
+    if uuid::Uuid::parse_str(target).is_ok() {
+        return Redirect::to(&format!("/ui/chat/{target}"));
+    }
     Redirect::to("/")
+}
+
+pub async fn rename_chat(Path(id): Path<String>, Form(form): Form<RenameForm>) -> Response {
+    let _settings = AppSettings::load();
+    match chats::rename(&id, &form.title) {
+        Ok(_) => {
+            set_notice(NoticeKind::Success, "Chat renamed.");
+            Redirect::to(&format!("/ui/chat/{id}")).into_response()
+        }
+        Err(err) => {
+            set_notice(NoticeKind::Error, format!("Could not rename chat: {err}"));
+            Redirect::to(&format!("/ui/chat/{id}")).into_response()
+        }
+    }
+}
+
+pub async fn delete_confirm(Path(id): Path<String>) -> Response {
+    let settings = AppSettings::load();
+    match chats::load(&id) {
+        Ok(chat) => Html(delete_confirm_page(&settings, &chat)).into_response(),
+        Err(err) => {
+            set_notice(NoticeKind::Error, format!("Could not open chat: {err}"));
+            Redirect::to("/").into_response()
+        }
+    }
+}
+
+pub async fn delete_chat(Path(id): Path<String>) -> Response {
+    match chats::delete(&id) {
+        Ok(()) => {
+            set_notice(NoticeKind::Success, "Chat deleted.");
+            Redirect::to("/").into_response()
+        }
+        Err(err) => {
+            set_notice(NoticeKind::Error, format!("Could not delete chat: {err}"));
+            Redirect::to(&format!("/ui/chat/{id}")).into_response()
+        }
+    }
+}
+
+pub async fn export_chat(Path(id): Path<String>, Form(form): Form<ExportForm>) -> Response {
+    let format = match form.format.trim().to_ascii_lowercase().as_str() {
+        "json" => chats::ExportFormat::Json,
+        "md" | "markdown" => chats::ExportFormat::Markdown,
+        _ => {
+            set_notice(NoticeKind::Error, "Unknown export format.");
+            return Redirect::to(&format!("/ui/chat/{id}")).into_response();
+        }
+    };
+    let export_dir = match chats::export_dir() {
+        Ok(dir) => dir,
+        Err(err) => {
+            set_notice(
+                NoticeKind::Error,
+                format!("Could not find Downloads: {err}"),
+            );
+            return Redirect::to(&format!("/ui/chat/{id}")).into_response();
+        }
+    };
+    match chats::load(&id) {
+        Ok(chat) => match chats::export_to(&export_dir, &chat, format) {
+            Ok(path) => {
+                set_notice(
+                    NoticeKind::Success,
+                    format!("Exported to {}.", path.display()),
+                );
+                Redirect::to(&format!("/ui/chat/{id}")).into_response()
+            }
+            Err(err) => {
+                set_notice(NoticeKind::Error, format!("Could not export chat: {err}"));
+                Redirect::to(&format!("/ui/chat/{id}")).into_response()
+            }
+        },
+        Err(err) => {
+            set_notice(NoticeKind::Error, format!("Could not open chat: {err}"));
+            Redirect::to("/").into_response()
+        }
+    }
+}
+
+fn delete_confirm_page(settings: &AppSettings, chat: &chats::Chat) -> String {
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Delete chat</title><link rel="stylesheet" href="/ui/app.css"></head>
+<body class="page-body{theme_class}">
+<main class="page" aria-labelledby="delete-title">
+  <a class="back-link" href="/ui/chat/{id}"><span aria-hidden="true">←</span> Back to chat</a>
+  <h1 id="delete-title">Delete chat?</h1>
+  <p class="lede">This permanently removes "{title}" from this Mac.</p>
+  <form method="post" action="/ui/chat/{id}/delete" class="form-actions">
+    <button class="button primary" type="submit">Delete chat</button>
+    <a class="button ghost" href="/ui/chat/{id}">Cancel</a>
+  </form>
+</main>
+</body>
+</html>"#,
+        theme_class = theme_class(settings),
+        id = escape_html(&chat.id),
+        title = escape_html(&chat.title),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -202,116 +373,250 @@ fn download_was_recorded(
     })
 }
 
-#[derive(Debug, Deserialize)]
-struct ChatForm {
+#[derive(Debug, Deserialize, Default)]
+pub struct ChatForm {
     message: String,
+    max_tokens: Option<String>,
+    temperature: Option<String>,
+    stop: Option<String>,
 }
 
-async fn send_chat(Form(form): Form<ChatForm>) -> Redirect {
-    let message = form.message.trim().to_string();
-    if message.is_empty() {
-        return Redirect::to("/");
-    }
-
-    {
-        let mut history = chat_history().lock().unwrap_or_else(|err| err.into_inner());
-        history.push(ChatLine {
-            role: "user".to_string(),
-            content: message,
-        });
-    }
-
-    let reply = match models::loaded_model() {
-        Some(model) => {
-            let messages: Vec<Value> = chat_history()
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .iter()
-                .map(|line| json!({ "role": line.role, "content": line.content }))
-                .collect();
-            let body = json!({
-                "model": model.name,
-                "messages": messages,
-                "stream": false,
-            });
-            match backend::try_proxy(&body).await {
-                Some(response) => read_chat_response(response).await,
-                None => "The model stopped responding. Load it again and retry.".to_string(),
-            }
+pub async fn create_chat(Form(form): Form<ChatForm>) -> Response {
+    let mut chat = match chats::create(None) {
+        Ok(chat) => chat,
+        Err(err) => {
+            set_notice(NoticeKind::Error, format!("Could not create chat: {err}"));
+            return Redirect::to("/ui/new-chat").into_response();
         }
-        None => "No model is loaded yet. Choose a model above, press Load, then send your message."
-            .to_string(),
     };
-
-    chat_history()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .push(ChatLine {
-            role: "assistant".to_string(),
-            content: reply,
-        });
-    Redirect::to("/")
+    process_message(&mut chat, form).await;
+    Redirect::to(&format!("/ui/chat/{}", chat.id)).into_response()
 }
 
-async fn read_chat_response(response: Response) -> String {
-    let status = response.status();
-    let bytes = match to_bytes(response.into_body(), 16 * 1024 * 1024).await {
-        Ok(bytes) => bytes,
-        Err(err) => return format!("Could not read the model response: {err}"),
+pub async fn send_chat(Path(id): Path<String>, Form(form): Form<ChatForm>) -> Response {
+    let mut chat = match chats::load(&id) {
+        Ok(chat) => chat,
+        Err(err) => {
+            set_notice(NoticeKind::Error, format!("Could not open chat: {err}"));
+            return Redirect::to("/").into_response();
+        }
     };
+    process_message(&mut chat, form).await;
+    Redirect::to(&format!("/ui/chat/{id}")).into_response()
+}
+
+fn parse_max_tokens(input: Option<&str>) -> Option<u32> {
+    input
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|v| (1..=32768).contains(v))
+}
+
+fn parse_temperature(input: Option<&str>) -> Option<f32> {
+    input
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| (0.0..=2.0).contains(v))
+}
+
+fn parse_stop(input: Option<&str>) -> Vec<String> {
+    input
+        .unwrap_or("")
+        .split([',', '\n'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s.chars().count() <= 64)
+        .take(8)
+        .collect()
+}
+
+async fn process_message(chat: &mut chats::Chat, form: ChatForm) {
+    let message = form.message.trim().to_string();
+    if let Some(max_tokens) = parse_max_tokens(form.max_tokens.as_deref()) {
+        chat.max_tokens = Some(max_tokens);
+    }
+    if let Some(temperature) = parse_temperature(form.temperature.as_deref()) {
+        chat.temperature = Some(temperature);
+    }
+    let stop = parse_stop(form.stop.as_deref());
+    if !stop.is_empty() || form.stop.is_some() {
+        chat.stop = stop;
+    }
+
+    if message.is_empty() {
+        let _ = chats::save(chat);
+        return;
+    }
+
+    chat.messages.push(chats::ChatMessage {
+        role: "user".to_string(),
+        content: message.clone(),
+        created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    });
+    if chat.title == "New chat" {
+        chat.title = chats::derive_title(&message);
+    }
+    if let Err(err) = chats::save(chat) {
+        set_notice(NoticeKind::Error, format!("Could not save chat: {err}"));
+        return;
+    }
+
+    let Some(model) = models::loaded_model() else {
+        set_notice(
+            NoticeKind::Error,
+            "No model is loaded yet. Choose a model above, press Load, then send your message.",
+        );
+        return;
+    };
+
+    let messages: Vec<Value> = chat
+        .messages
+        .iter()
+        .map(|line| json!({ "role": line.role, "content": line.content }))
+        .collect();
+    let mut body = json!({
+        "model": model.name,
+        "messages": messages,
+        "stream": false,
+    });
+    if let Some(max_tokens) = chat.max_tokens {
+        body["max_tokens"] = json!(max_tokens);
+    }
+    if let Some(temperature) = chat.temperature {
+        body["temperature"] = json!(temperature);
+    }
+    if !chat.stop.is_empty() {
+        body["stop"] = json!(chat.stop);
+    }
+
+    match backend::try_proxy(&body).await {
+        Some(response) => match read_chat_response(response).await {
+            Ok(reply) => {
+                chat.messages.push(chats::ChatMessage {
+                    role: "assistant".to_string(),
+                    content: reply,
+                    created_at: chrono::Utc::now()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                });
+                if let Err(err) = chats::save(chat) {
+                    set_notice(
+                        NoticeKind::Error,
+                        format!("Model replied, but chat could not be saved: {err}"),
+                    );
+                }
+            }
+            Err(err) => set_notice(NoticeKind::Error, err),
+        },
+        None => set_notice(
+            NoticeKind::Error,
+            "The model stopped responding. Load it again and retry.",
+        ),
+    }
+}
+
+async fn read_chat_response(response: Response) -> Result<String, String> {
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024)
+        .await
+        .map_err(|err| format!("Could not read the model response: {err}"))?;
     let text = String::from_utf8_lossy(&bytes).to_string();
 
     if !status.is_success() {
         let short: String = text.chars().take(800).collect();
-        return format!("The model returned an error ({status}): {short}");
+        return Err(format!("The model returned an error ({status}): {short}"));
     }
 
     match serde_json::from_slice::<Value>(&bytes) {
-        Ok(value) => value["choices"][0]["message"]["content"]
+        Ok(value) => Ok(value["choices"][0]["message"]["content"]
             .as_str()
             .or_else(|| value["choices"][0]["text"].as_str())
             .filter(|text| !text.trim().is_empty())
             .unwrap_or("The model returned an empty response.")
-            .to_string(),
-        Err(_) => text,
+            .to_string()),
+        Err(_) => Ok(text),
     }
 }
 
 #[derive(Debug, Deserialize)]
 struct ModelForm {
     name: String,
+    #[serde(default)]
+    return_to: Option<String>,
 }
 
-async fn load_model(Form(form): Form<ModelForm>) -> Redirect {
+#[derive(Debug, Deserialize, Default)]
+struct UnloadForm {
+    #[serde(default)]
+    return_to: Option<String>,
+}
+
+fn model_error(name: &str, format: &str, err: impl std::fmt::Display) -> String {
+    let engine = if format == "mlx" {
+        "mlx-lm"
+    } else {
+        "llama.cpp b12359"
+    };
+    let arch = models::find_model(name)
+        .and_then(|m| m.architecture)
+        .unwrap_or_else(|| "unknown".to_string());
+    format!("{engine} could not load '{name}' (architecture '{arch}'): {err}")
+}
+
+async fn load_model(Form(form): Form<ModelForm>) -> Response {
+    let redirect = target_redirect(form.return_to.as_deref());
     let Some(view) = models::find_model(&form.name) else {
-        return Redirect::to("/");
+        set_notice(
+            NoticeKind::Error,
+            format!("Model '{}' was not found.", form.name),
+        );
+        return redirect.into_response();
     };
     if !view.runnable {
-        return Redirect::to("/");
+        set_notice(
+            NoticeKind::Error,
+            format!("'{}' is not runnable: {}", view.name, view.reason),
+        );
+        return redirect.into_response();
     }
     let Some(weights) = view.weights_path.clone() else {
-        return Redirect::to("/");
+        set_notice(
+            NoticeKind::Error,
+            format!("'{}' has no local weights path.", view.name),
+        );
+        return redirect.into_response();
     };
-    if backend::manager::start_model(&view.format, &weights)
-        .await
-        .is_ok()
-    {
-        let mut settings = AppSettings::load();
-        if view.format == "mlx" {
-            settings.last_mlx_model_path = Some(weights);
-        } else {
-            settings.last_llama_model_path = Some(weights);
+    match backend::manager::start_model(&view.format, &weights).await {
+        Ok(_) => {
+            let mut settings = AppSettings::load();
+            if view.format == "mlx" {
+                settings.last_mlx_model_path = Some(weights);
+            } else {
+                settings.last_llama_model_path = Some(weights);
+            }
+            let _ = settings.save();
+            set_notice(NoticeKind::Success, format!("Loaded {}.", view.name));
         }
-        let _ = settings.save();
+        Err(err) => {
+            set_notice(
+                NoticeKind::Error,
+                model_error(&view.name, &view.format, err),
+            );
+        }
     }
-    Redirect::to("/")
+    redirect.into_response()
 }
 
-async fn unload_model() -> Redirect {
+async fn unload_model(Form(form): Form<UnloadForm>) -> Response {
+    let redirect = target_redirect(form.return_to.as_deref());
     if let Some(loaded) = models::loaded_model() {
-        let _ = backend::manager::stop(&loaded.engine);
+        match backend::manager::stop(&loaded.engine) {
+            Ok(()) => set_notice(NoticeKind::Success, format!("Stopped {}.", loaded.name)),
+            Err(err) => set_notice(
+                NoticeKind::Error,
+                format!("Could not stop {}: {err}", loaded.name),
+            ),
+        }
+    } else {
+        set_notice(NoticeKind::Success, "No model is running.");
     }
-    Redirect::to("/")
+    redirect.into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -447,7 +752,11 @@ fn theme_class(settings: &AppSettings) -> &'static str {
     }
 }
 
-fn server_control(settings: &AppSettings, loaded: Option<&models::LoadedModel>) -> String {
+fn server_control(
+    settings: &AppSettings,
+    loaded: Option<&models::LoadedModel>,
+    return_to: &str,
+) -> String {
     let api_port = match bound_port() {
         0 => settings.effective_port(),
         port => port,
@@ -464,7 +773,8 @@ fn server_control(settings: &AppSettings, loaded: Option<&models::LoadedModel>) 
 
     let toggle = if loaded.is_some() {
         format!(
-            r#"<form method="post" action="/ui/model/unload" class="server-stop-form"><button class="button primary small server-toggle" type="submit" aria-label="Stop local server">Stop server</button></form>"#
+            r#"<form method="post" action="/ui/model/unload" class="server-stop-form"><input type="hidden" name="return_to" value="{}"><button class="button primary small server-toggle" type="submit" aria-label="Stop local server">Stop server</button></form>"#,
+            escape_html(return_to)
         )
     } else {
         r#"<button class="button primary small server-toggle" type="submit" form="model-form" aria-label="Start local server">Start server</button>"#.to_string()
@@ -503,7 +813,70 @@ fn server_control(settings: &AppSettings, loaded: Option<&models::LoadedModel>) 
     )
 }
 
-fn chat_page(settings: &AppSettings) -> String {
+fn chat_page(
+    settings: &AppSettings,
+    chat: Option<&chats::Chat>,
+    notice: Option<PageNotice>,
+) -> String {
+    let summaries = chats::list().unwrap_or_default();
+    chat_page_with(settings, chat, &summaries, notice)
+}
+
+fn notice_html(notice: Option<PageNotice>) -> String {
+    match notice {
+        Some(notice) => {
+            let class = match notice.kind {
+                NoticeKind::Error => "notice notice-error",
+                NoticeKind::Success => "notice notice-success",
+            };
+            let role = match notice.kind {
+                NoticeKind::Error => "alert",
+                NoticeKind::Success => "status",
+            };
+            format!(
+                r#"<p class="{class}" role="{role}">{}</p>"#,
+                escape_html(&notice.message)
+            )
+        }
+        None => String::new(),
+    }
+}
+
+fn sidebar_chats(active: Option<&str>, summaries: &[chats::ChatSummary]) -> String {
+    if summaries.is_empty() {
+        return "<p class=\"chat-list-empty\">No chats yet.</p>".to_string();
+    }
+    let items = summaries
+        .iter()
+        .map(|summary| {
+            let active_class = if Some(summary.id.as_str()) == active {
+                " active"
+            } else {
+                ""
+            };
+            let current = if Some(summary.id.as_str()) == active {
+                " aria-current=\"page\""
+            } else {
+                ""
+            };
+            format!(
+                r#"<a class="chat-link{active_class}" href="/ui/chat/{id}"{current}><span>{title}</span><small>{count} message{s}</small></a>"#,
+                id = escape_html(&summary.id),
+                title = escape_html(&summary.title),
+                count = summary.message_count,
+                s = if summary.message_count == 1 { "" } else { "s" },
+            )
+        })
+        .collect::<String>();
+    format!(r#"<nav class="chat-list" aria-label="Chats">{items}</nav>"#)
+}
+
+fn chat_page_with(
+    settings: &AppSettings,
+    chat: Option<&chats::Chat>,
+    summaries: &[chats::ChatSummary],
+    notice: Option<PageNotice>,
+) -> String {
     let views = models::model_views();
     let loaded = models::loaded_model();
     let model_cards = if views.is_empty() {
@@ -539,48 +912,93 @@ fn chat_page(settings: &AppSettings) -> String {
             .collect::<String>()
     };
 
-    let messages = chat_history()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .iter()
-        .map(|line| {
-            let role = if line.role == "user" {
-                "user"
-            } else {
-                "assistant"
-            };
-            let who = if role == "user" {
-                "You"
-            } else {
-                "SimpleStudio"
-            };
-            format!(
-                r#"<article class="message {role}" aria-label="{who}">
+    let active_id = chat.map(|c| c.id.as_str());
+    let return_to = active_id.unwrap_or("new");
+    let action = active_id
+        .map(|id| format!("/ui/chat/{id}"))
+        .unwrap_or_else(|| "/ui/chat".to_string());
+    let title = chat.map(|c| c.title.as_str()).unwrap_or("New chat");
+
+    let messages = chat
+        .map(|c| {
+            c.messages
+                .iter()
+                .map(|line| {
+                    let role = if line.role == "user" {
+                        "user"
+                    } else {
+                        "assistant"
+                    };
+                    let who = if role == "user" {
+                        "You"
+                    } else {
+                        "SimpleStudio"
+                    };
+                    format!(
+                        r#"<article class="message {role}" aria-label="{who}">
   <p class="message-who">{who}</p>
   <div class="message-body">{body}</div>
 </article>"#,
-                role = role,
-                who = who,
-                body = render_text(&line.content)
-            )
+                        body = render_text(&line.content)
+                    )
+                })
+                .collect::<String>()
         })
-        .collect::<String>();
+        .unwrap_or_default();
 
     let empty_state = if messages.is_empty() {
-        r#"<section class="empty-state" aria-labelledby="empty-state-title">
+        format!(
+            r#"<section class="empty-state" aria-labelledby="empty-state-title">
   <p class="eyebrow">Start a local conversation</p>
   <h1 id="empty-state-title">What do you want to work on?</h1>
   <nav class="suggestions" aria-label="Suggested prompts">
-    <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Summarize this document: "><button class="suggestion" type="submit">Summarize a document</button></form>
-    <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Explain this code: "><button class="suggestion" type="submit">Explain this code</button></form>
-    <form method="post" action="/ui/chat" class="suggestion-form"><input type="hidden" name="message" value="Draft an email about "><button class="suggestion" type="submit">Draft an email</button></form>
+    <form method="post" action="{action}" class="suggestion-form"><input type="hidden" name="message" value="Summarize this document: "><button class="suggestion" type="submit">Summarize a document</button></form>
+    <form method="post" action="{action}" class="suggestion-form"><input type="hidden" name="message" value="Explain this code: "><button class="suggestion" type="submit">Explain this code</button></form>
+    <form method="post" action="{action}" class="suggestion-form"><input type="hidden" name="message" value="Draft an email about "><button class="suggestion" type="submit">Draft an email</button></form>
   </nav>
 </section>"#
-            .to_string()
+        )
     } else {
         String::new()
     };
     let empty_class = if messages.is_empty() { " empty" } else { "" };
+
+    let chat_actions = match chat {
+        Some(c) => format!(
+            r#"<details class="chat-actions">
+  <summary>Chat options</summary>
+  <div class="chat-actions-panel">
+    <form method="post" action="/ui/chat/{id}/rename" class="rename-form">
+      <label class="field" for="chat-title"><span>Title</span><input id="chat-title" name="title" value="{title}" maxlength="80" required></label>
+      <button class="button small" type="submit">Rename</button>
+    </form>
+    <div class="export-form">
+      <form method="post" action="/ui/chat/{id}/export"><input type="hidden" name="format" value="json"><button class="button small ghost" type="submit">Export JSON</button></form>
+      <form method="post" action="/ui/chat/{id}/export"><input type="hidden" name="format" value="md"><button class="button small ghost" type="submit">Export Markdown</button></form>
+      <a class="button small ghost danger-link" href="/ui/chat/{id}/delete">Delete</a>
+    </div>
+  </div>
+</details>"#,
+            id = escape_html(&c.id),
+            title = escape_html(&c.title),
+        ),
+        None => String::new(),
+    };
+
+    let max_tokens = chat.and_then(|c| c.max_tokens).unwrap_or(1024);
+    let temperature = chat.and_then(|c| c.temperature).unwrap_or(0.7);
+    let stop = chat.map(|c| c.stop.join(", ")).unwrap_or_default();
+    let generation = format!(
+        r#"<details class="generation-settings">
+  <summary>Generation</summary>
+  <div class="generation-grid">
+    <label class="field" for="max-tokens"><span>Max tokens</span><input id="max-tokens" name="max_tokens" value="{max_tokens}" inputmode="numeric" autocomplete="off"></label>
+    <label class="field" for="temperature"><span>Temperature</span><input id="temperature" name="temperature" value="{temperature}" inputmode="decimal" autocomplete="off"></label>
+    <label class="field wide" for="stop"><span>Stop sequences (comma separated)</span><input id="stop" name="stop" value="{stop}" autocomplete="off"></label>
+  </div>
+</details>"#,
+        stop = escape_html(&stop),
+    );
 
     let developer_note = if settings.user_kind == "developer" {
         r#"<a class="side-link" href="/ui/settings">Engine &amp; ports</a>
@@ -595,30 +1013,27 @@ fn chat_page(settings: &AppSettings) -> String {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SimpleStudio</title>
+<title>{title} · SimpleStudio</title>
 <link rel="stylesheet" href="/ui/app.css">
 </head>
 <body class="app-body{theme_class}">
 <div class="app-shell">
   <aside class="sidebar" aria-label="Application sidebar">
     <div class="brand"><span>SimpleStudio</span></div>
-    <form method="post" action="/ui/new-chat" class="new-chat-form">
-      <button class="new-chat" type="submit"><span aria-hidden="true">＋</span> New chat</button>
-    </form>
-    <nav class="side-nav" aria-label="Workspace" aria-labelledby="workspace-label">
-      <span class="side-label" id="workspace-label">Workspace</span>
-      <a class="side-link active" href="/" aria-current="page">Chat</a>
+    <a class="new-chat" href="/ui/new-chat"><span aria-hidden="true">＋</span> New chat</a>
+    {chat_list}
+    <div class="side-spacer" aria-hidden="true"></div>
+    <nav class="side-nav" aria-label="Workspace">
       <a class="side-link" href="/ui/download">Model downloader</a>
     </nav>
-    <div class="side-spacer" aria-hidden="true"></div>
     <nav class="side-links" aria-label="Application">{developer_note}</nav>
   </aside>
 
   <main class="workspace" id="main">
     <header class="topbar">
-      <div>
-
-        <h1 class="topbar-title">Chat</h1>
+      <div class="topbar-heading">
+        <h1 class="topbar-title">{title}</h1>
+        {chat_actions}
       </div>
       <div class="topbar-actions">
         {server_control}
@@ -636,6 +1051,7 @@ fn chat_page(settings: &AppSettings) -> String {
           <a class="side-link download-link" href="/ui/download">Get more models <span aria-hidden="true">→</span></a>
         </header>
         <form id="model-form" method="post" action="/ui/model/load" class="model-form" aria-labelledby="model-picker-title" aria-describedby="model-picker-help">
+          <input type="hidden" name="return_to" value="{return_to}">
           <fieldset class="model-list" id="model-name" aria-describedby="model-picker-help">
             <legend class="sr-only">Choose a model</legend>
             {model_cards}
@@ -647,9 +1063,11 @@ fn chat_page(settings: &AppSettings) -> String {
     </section>
 
     <section class="composer-wrap" aria-label="Message composer">
-      <form method="post" action="/ui/chat" class="composer" aria-label="Send a message">
+      {notice}
+      <form method="post" action="{action}" class="composer" aria-label="Send a message">
         <label class="sr-only" for="message">Message</label>
         <textarea id="message" name="message" rows="2" placeholder="Ask anything…" required autocapitalize="sentences" autocomplete="off" spellcheck="true" enterkeyhint="send" aria-label="Message"></textarea>
+        {generation}
         <div class="composer-row">
           <button class="button primary" type="submit" aria-label="Send message">Send</button>
         </div>
@@ -659,12 +1077,19 @@ fn chat_page(settings: &AppSettings) -> String {
 </div>
 </body>
 </html>"#,
+        title = escape_html(title),
+        chat_list = sidebar_chats(active_id, summaries),
         developer_note = developer_note,
-        server_control = server_control(settings, loaded.as_ref()),
+        server_control = server_control(settings, loaded.as_ref(), return_to),
         empty_state = empty_state,
         empty_class = empty_class,
         messages = messages,
         model_cards = model_cards,
+        chat_actions = chat_actions,
+        notice = notice_html(notice),
+        generation = generation,
+        action = escape_html(&action),
+        return_to = escape_html(return_to),
         theme_class = theme_class(settings),
     )
 }
@@ -1108,6 +1533,27 @@ fn escape_html(value: &str) -> String {
 mod tests {
     use super::*;
 
+    fn fixture_chat(title: &str, messages: Vec<(&str, &str)>) -> chats::Chat {
+        chats::Chat {
+            schema_version: chats::SCHEMA_VERSION,
+            id: "11111111-1111-4111-8111-111111111111".to_string(),
+            title: title.to_string(),
+            created_at: "2026-12-01T00:00:00.000Z".to_string(),
+            updated_at: "2026-12-01T00:00:00.000Z".to_string(),
+            max_tokens: Some(1024),
+            temperature: Some(0.7),
+            stop: Vec::new(),
+            messages: messages
+                .into_iter()
+                .map(|(role, content)| chats::ChatMessage {
+                    role: role.to_string(),
+                    content: content.to_string(),
+                    created_at: "2026-12-01T00:00:00.000Z".to_string(),
+                })
+                .collect(),
+        }
+    }
+
     fn synthetic_model(name: &str) -> catalog::CatalogModel {
         catalog::CatalogModel {
             name: name.to_string(),
@@ -1162,7 +1608,7 @@ mod tests {
     fn removed_copy_is_absent_globally() {
         let mut settings = AppSettings::default();
         settings.onboarded = true;
-        let chat = chat_page(&settings);
+        let chat = chat_page_with(&settings, None, &[], None);
         let preferences = settings_html(&settings);
         for page in [chat.as_str(), preferences.as_str(), CSS] {
             assert!(!page.contains("Ask a question, draft something"));
@@ -1248,7 +1694,7 @@ mod tests {
         let mut settings = AppSettings::default();
         settings.onboarded = true;
         settings.user_kind = "developer".to_string();
-        let page = chat_page(&settings);
+        let page = chat_page_with(&settings, None, &[], None);
         assert!(page.contains("action=\"/ui/chat\""));
         assert!(page.contains("action=\"/ui/model/load\""));
         assert!(page.contains("Engine &amp; ports"));
@@ -1422,7 +1868,7 @@ mod tests {
 
     #[test]
     fn topbar_start_button_submits_existing_model_form() {
-        let page = server_control(&AppSettings::default(), None);
+        let page = server_control(&AppSettings::default(), None, "new");
         assert!(page.contains("Start server"));
         assert!(page.contains("form=\"model-form\""));
         assert!(!page.contains("action=\"/ui/model/unload\""));
@@ -1432,7 +1878,7 @@ mod tests {
     #[test]
     fn topbar_stop_button_posts_unload_when_model_loaded() {
         let loaded = synthetic_loaded_model();
-        let page = server_control(&AppSettings::default(), Some(&loaded));
+        let page = server_control(&AppSettings::default(), Some(&loaded), "new");
         assert!(page.contains("Stop server"));
         assert!(page.contains("action=\"/ui/model/unload\""));
         assert!(page.contains("llama"));
@@ -1445,7 +1891,7 @@ mod tests {
         let mut settings = AppSettings::default();
         settings.server_port = 1234;
         let loaded = synthetic_loaded_model();
-        let page = server_control(&settings, Some(&loaded));
+        let page = server_control(&settings, Some(&loaded), "new");
         assert!(page.contains("<details"));
         assert!(page.contains("Developer"));
         assert!(page.contains("http://127.0.0.1:1234/v1"));
@@ -1456,25 +1902,65 @@ mod tests {
 
     #[test]
     fn messages_are_escaped_before_rendering() {
-        chat_history()
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .clear();
-        chat_history()
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .push(ChatLine {
-                role: "user".to_string(),
-                content: "<img src=x onerror=alert(1)>".to_string(),
-            });
         let mut settings = AppSettings::default();
         settings.onboarded = true;
-        let page = chat_page(&settings);
+        let chat = fixture_chat("Escapes", vec![("user", "<img src=x onerror=alert(1)>")]);
+        let page = chat_page_with(&settings, Some(&chat), &[], None);
         assert!(page.contains("&lt;img src=x onerror=alert(1)&gt;"));
         assert!(!page.contains("<img src=x onerror=alert(1)>"));
-        chat_history()
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .clear();
+    }
+
+    #[test]
+    fn chat_page_renders_the_sidebar_list_and_active_chat() {
+        let settings = AppSettings::default();
+        let chat = fixture_chat("Active chat", vec![("user", "Hi")]);
+        let summaries = vec![chats::ChatSummary {
+            id: chat.id.clone(),
+            title: chat.title.clone(),
+            updated_at: chat.updated_at.clone(),
+            message_count: 1,
+        }];
+        let page = chat_page_with(&settings, Some(&chat), &summaries, None);
+        assert!(page.contains("class=\"chat-list\""));
+        assert!(page.contains("Active chat"));
+        assert!(page.contains("aria-current=\"page\""));
+        assert!(page.contains("action=\"/ui/chat/11111111-1111-4111-8111-111111111111\""));
+        assert!(page.contains("Export JSON"));
+        assert!(page.contains("Export Markdown"));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn draft_page_has_no_chat_actions_and_posts_to_create() {
+        let page = chat_page_with(&AppSettings::default(), None, &[], None);
+        assert!(page.contains("What do you want to work on?"));
+        assert!(page.contains("action=\"/ui/chat\""));
+        assert!(!page.contains("Export JSON"));
+        assert!(!page.contains("chat-actions"));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn notice_is_rendered_once_and_escaped() {
+        set_notice(NoticeKind::Error, "<bad> llama.cpp failed");
+        let first = take_notice();
+        assert!(first.is_some());
+        let page = chat_page_with(&AppSettings::default(), None, &[], first);
+        assert!(page.contains("&lt;bad&gt;"));
+        assert!(page.contains("notice-error"));
+        assert!(take_notice().is_none());
+    }
+
+    #[test]
+    fn chat_form_renders_generation_values() {
+        let mut chat = fixture_chat("Params", vec![]);
+        chat.max_tokens = Some(2048);
+        chat.temperature = Some(0.3);
+        chat.stop = vec!["END".into()];
+        let page = chat_page_with(&AppSettings::default(), Some(&chat), &[], None);
+        assert!(page.contains("name=\"max_tokens\" value=\"2048\""));
+        assert!(page.contains("name=\"temperature\" value=\"0.3\""));
+        assert!(page.contains("name=\"stop\" value=\"END\""));
+        assert!(page.contains("generation-settings"));
     }
 }

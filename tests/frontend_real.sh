@@ -62,8 +62,17 @@ if [ "$scroll_ok" -eq 1 ]; then
 fi
 
 grep -q 'action="/ui/onboarding"' src/api/ui.rs || { echo "FAIL: onboarding form missing"; fail=1; }
-grep -q 'action="/ui/chat"' src/api/ui.rs || { echo "FAIL: chat form missing"; fail=1; }
-grep -q 'action="/ui/new-chat"' src/api/ui.rs || { echo "FAIL: new-chat form missing"; fail=1; }
+grep -q '"/ui/chat"' src/api/ui.rs || { echo "FAIL: draft chat form missing"; fail=1; }
+grep -q '"/ui/chat/{id}"' src/api/ui.rs || { echo "FAIL: existing chat form missing"; fail=1; }
+grep -q 'class="chat-list"' src/api/ui.rs || { echo "FAIL: conversation library list missing"; fail=1; }
+grep -q 'aria-current=' src/api/ui.rs || { echo "FAIL: active chat marker missing"; fail=1; }
+grep -q 'Export JSON' src/api/ui.rs || { echo "FAIL: JSON export missing"; fail=1; }
+grep -q 'Export Markdown' src/api/ui.rs || { echo "FAIL: Markdown export missing"; fail=1; }
+grep -q 'name="max_tokens"' src/api/ui.rs || { echo "FAIL: max_tokens control missing"; fail=1; }
+grep -q 'name="temperature"' src/api/ui.rs || { echo "FAIL: temperature control missing"; fail=1; }
+grep -q 'name="stop"' src/api/ui.rs || { echo "FAIL: stop control missing"; fail=1; }
+grep -q 'notice-error' src/api/ui.rs || { echo "FAIL: error notice missing"; fail=1; }
+grep -q 'href="/ui/new-chat"' src/api/ui.rs || { echo "FAIL: new-chat link missing"; fail=1; }
 grep -q 'action="/ui/model/load"' src/api/ui.rs || { echo "FAIL: model load form missing"; fail=1; }
 grep -q 'action="/ui/model/unload"' src/api/ui.rs || { echo "FAIL: model unload form missing"; fail=1; }
 grep -q 'server-control' src/api/ui.rs || { echo "FAIL: topbar server control missing"; fail=1; }
