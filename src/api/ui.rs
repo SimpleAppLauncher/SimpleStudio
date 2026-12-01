@@ -100,9 +100,11 @@ async fn css() -> Response {
 #[derive(Debug, Deserialize)]
 struct OnboardingForm {
     kind: Option<String>,
+    #[serde(default)]
+    start_model: Option<String>,
 }
 
-async fn onboarding(Form(form): Form<OnboardingForm>) -> Redirect {
+async fn onboarding(Form(form): Form<OnboardingForm>) -> Response {
     let mut settings = AppSettings::load();
     settings.user_kind = match form.kind.as_deref() {
         Some("developer") => "developer",
@@ -112,7 +114,23 @@ async fn onboarding(Form(form): Form<OnboardingForm>) -> Redirect {
     .to_string();
     settings.onboarded = true;
     let _ = settings.save();
-    Redirect::to("/")
+
+    if let Some(name) = form
+        .start_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        match start_model_by_name(name).await {
+            Ok(()) => set_notice(
+                NoticeKind::Success,
+                format!("Loaded {name}. Ask it anything."),
+            ),
+            Err(err) => set_notice(NoticeKind::Error, err),
+        }
+        return Redirect::to("/ui/new-chat").into_response();
+    }
+    Redirect::to("/").into_response()
 }
 
 pub async fn draft_page() -> Html<String> {
@@ -606,46 +624,34 @@ fn model_error(name: &str, format: &str, err: impl std::fmt::Display) -> String 
     format!("{engine} could not load '{name}' (architecture '{arch}'): {err}")
 }
 
-async fn load_model(Form(form): Form<ModelForm>) -> Response {
-    let redirect = target_redirect(form.return_to.as_deref());
-    let Some(view) = models::find_model(&form.name) else {
-        set_notice(
-            NoticeKind::Error,
-            format!("Model '{}' was not found.", form.name),
-        );
-        return redirect.into_response();
+async fn start_model_by_name(name: &str) -> Result<(), String> {
+    let Some(view) = models::find_model(name) else {
+        return Err(format!("Model '{name}' was not found."));
     };
     if !view.runnable {
-        set_notice(
-            NoticeKind::Error,
-            format!("'{}' is not runnable: {}", view.name, view.reason),
-        );
-        return redirect.into_response();
+        return Err(format!("'{}' is not runnable: {}", view.name, view.reason));
     }
     let Some(weights) = view.weights_path.clone() else {
-        set_notice(
-            NoticeKind::Error,
-            format!("'{}' has no local weights path.", view.name),
-        );
-        return redirect.into_response();
+        return Err(format!("'{}' has no local weights path.", view.name));
     };
-    match backend::manager::start_model(&view.format, &weights).await {
-        Ok(_) => {
-            let mut settings = AppSettings::load();
-            if view.format == "mlx" {
-                settings.last_mlx_model_path = Some(weights);
-            } else {
-                settings.last_llama_model_path = Some(weights);
-            }
-            let _ = settings.save();
-            set_notice(NoticeKind::Success, format!("Loaded {}.", view.name));
-        }
-        Err(err) => {
-            set_notice(
-                NoticeKind::Error,
-                model_error(&view.name, &view.format, err),
-            );
-        }
+    backend::manager::start_model(&view.format, &weights)
+        .await
+        .map_err(|err| model_error(&view.name, &view.format, err))?;
+    let mut settings = AppSettings::load();
+    if view.format == "mlx" {
+        settings.last_mlx_model_path = Some(weights);
+    } else {
+        settings.last_llama_model_path = Some(weights);
+    }
+    let _ = settings.save();
+    Ok(())
+}
+
+async fn load_model(Form(form): Form<ModelForm>) -> Response {
+    let redirect = target_redirect(form.return_to.as_deref());
+    match start_model_by_name(&form.name).await {
+        Ok(()) => set_notice(NoticeKind::Success, format!("Loaded {}.", form.name)),
+        Err(err) => set_notice(NoticeKind::Error, err),
     }
     redirect.into_response()
 }
@@ -750,7 +756,53 @@ async fn logs_page() -> Html<String> {
 }
 
 fn onboarding_page() -> String {
-    r#"<!doctype html>
+    let models = models::model_views();
+    onboarding_page_with(&models)
+}
+
+fn onboarding_page_with(models: &[models::ModelView]) -> String {
+    let ggufs: Vec<&models::ModelView> = models
+        .iter()
+        .filter(|model| model.format == "gguf")
+        .collect();
+    let primary = ggufs
+        .iter()
+        .copied()
+        .find(|model| model.runnable)
+        .or_else(|| ggufs.first().copied());
+    let (detected, start_input, continue_label) = match primary {
+        Some(model) if model.runnable => (
+            format!(
+                "Found {} local model{}. Start with <strong>{}</strong> ({}).",
+                ggufs.len(),
+                if ggufs.len() == 1 { "" } else { "s" },
+                escape_html(&model.name),
+                escape_html(&model.size_human)
+            ),
+            format!(
+                r#"<input type="hidden" name="start_model" value="{}">"#,
+                escape_html(&model.name)
+            ),
+            "Continue and start chatting",
+        ),
+        Some(model) => (
+            format!(
+                "Found {} local model{}. We'll help you check {} after setup.",
+                ggufs.len(),
+                if ggufs.len() == 1 { "" } else { "s" },
+                escape_html(&model.name)
+            ),
+            String::new(),
+            "Continue",
+        ),
+        None => (
+            "No local models found yet. You can download one after setup.".to_string(),
+            String::new(),
+            "Continue",
+        ),
+    };
+    format!(
+        r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -766,6 +818,8 @@ fn onboarding_page() -> String {
     <p class="lede" id="onboarding-description">Run a language model on your Mac. Your prompts and files stay on this machine.</p>
   </header>
   <form method="post" action="/ui/onboarding" class="onboarding-form" aria-labelledby="onboarding-choice-title">
+    <p class="onboarding-detected">{detected}</p>
+    {start_input}
     <fieldset>
       <legend id="onboarding-choice-title">How should we set things up?</legend>
       <label class="choice">
@@ -778,7 +832,7 @@ fn onboarding_page() -> String {
       </label>
     </fieldset>
     <div class="form-actions">
-      <button class="button primary wide" type="submit">Continue</button>
+      <button class="button primary wide" type="submit">{continue_label}</button>
       <button class="link-button" type="submit" name="kind" value="skip">Skip for now</button>
     </div>
   </form>
@@ -786,7 +840,7 @@ fn onboarding_page() -> String {
 </main>
 </body>
 </html>"#
-    .to_string()
+    )
 }
 
 fn theme_class(settings: &AppSettings) -> &'static str {
@@ -1632,12 +1686,52 @@ mod tests {
         );
     }
 
+    fn synthetic_view(name: &str, runnable: bool) -> models::ModelView {
+        models::ModelView {
+            name: name.to_string(),
+            path: "/tmp/model.gguf".to_string(),
+            format: "gguf".to_string(),
+            architecture: Some("llama".to_string()),
+            size: 1024,
+            size_human: "1 KB".to_string(),
+            weights_path: Some("/tmp/model.gguf".to_string()),
+            runnable,
+            reason: if runnable {
+                String::new()
+            } else {
+                "llama-server is not configured.".to_string()
+            },
+            loaded: false,
+        }
+    }
+
     #[test]
     fn a_fresh_install_sees_onboarding() {
-        let page = onboarding_page();
+        let page = onboarding_page_with(&[]);
         assert!(page.contains("How should we set things up?"));
         assert!(page.contains("action=\"/ui/onboarding\""));
+        assert!(page.contains("No local models found yet"));
+        assert!(!page.contains("name=\"start_model\""));
         assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn onboarding_offers_to_start_a_detected_model() {
+        let model = synthetic_view("Local <Gemma>", true);
+        let page = onboarding_page_with(&[model]);
+        assert!(page.contains("Found 1 local model."));
+        assert!(page.contains("Continue and start chatting"));
+        assert!(page.contains("name=\"start_model\" value=\"Local &lt;Gemma&gt;\""));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn onboarding_does_not_offer_to_start_an_unrunnable_model() {
+        let model = synthetic_view("Broken", false);
+        let page = onboarding_page_with(&[model]);
+        assert!(page.contains("We&#39;ll help you check") || page.contains("We'll help you check"));
+        assert!(!page.contains("name=\"start_model\""));
+        assert!(!page.contains("Continue and start chatting"));
     }
 
     #[test]

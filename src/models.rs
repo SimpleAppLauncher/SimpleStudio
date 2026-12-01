@@ -8,7 +8,11 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use std::{fs, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::backend::{self, manager};
 use crate::downloads;
@@ -385,6 +389,129 @@ pub fn downloaded_views_from(
         .collect()
 }
 
+/// Scan the user's configured model folders for GGUF files at runtime.
+///
+/// The inventory artifact is produced on a developer machine and points at
+/// paths that do not exist on a fresh install. This is the discovery path that
+/// makes "install it and it finds my model" work for real users.
+pub fn local_model_views(llama_available: bool) -> Vec<ModelView> {
+    let settings = AppSettings::load();
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for dir in &settings.model_dirs {
+        let root = crate::settings::expand_user_path(dir);
+        walk_gguf(&root, 0, &mut files, &mut seen);
+        if files.len() >= MAX_SCAN_FILES {
+            break;
+        }
+    }
+    local_views_from(&files, llama_available)
+}
+
+const MAX_SCAN_DEPTH: usize = 6;
+const MAX_SCAN_FILES: usize = 20_000;
+
+fn walk_gguf(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>) {
+    if depth > MAX_SCAN_DEPTH || out.len() >= MAX_SCAN_FILES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if file_type.is_dir() {
+            // Model folders are nested; skip hidden bookkeeping directories.
+            if depth == 0 || !entry.file_name().to_string_lossy().starts_with('.') {
+                walk_gguf(&path, depth + 1, out, seen);
+            }
+        } else if file_type.is_file() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.ends_with(".gguf") && !name.starts_with("mmproj") {
+                let canonical = fs::canonicalize(&path).unwrap_or(path);
+                if seen.insert(canonical.clone()) {
+                    out.push(canonical);
+                }
+            }
+        }
+    }
+}
+
+/// Build picker entries for GGUF files found on disk. Kept separate from the
+/// scan so tests can pass a deterministic list.
+pub fn local_views_from(paths: &[PathBuf], llama_available: bool) -> Vec<ModelView> {
+    let mut stem_counts: HashMap<String, usize> = HashMap::new();
+    for path in paths {
+        if let Some(stem) = path.file_stem() {
+            *stem_counts
+                .entry(stem.to_string_lossy().to_string())
+                .or_default() += 1;
+        }
+    }
+
+    let mut views = Vec::new();
+    for path in paths {
+        let Some(stem) = path.file_stem() else {
+            continue;
+        };
+        let stem = stem.to_string_lossy().to_string();
+        let parent = path
+            .parent()
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let name = if stem_counts.get(&stem).copied().unwrap_or(0) > 1 && !parent.is_empty() {
+            format!("{parent}/{stem}")
+        } else {
+            stem
+        };
+        let path_text = path.display().to_string();
+        let size = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        let (architecture, runnable, reason) = match crate::gguf::read_architecture(path) {
+            Ok(arch) if matches!(arch.as_deref(), Some("clip") | Some("t5encoder")) => continue,
+            Ok(arch) => {
+                let (runnable, reason) = runnability(
+                    "gguf",
+                    arch.as_deref(),
+                    Some(&path_text),
+                    llama_available,
+                    false,
+                );
+                (arch, runnable, reason)
+            }
+            Err(err) => (
+                None,
+                false,
+                format!("Could not read the GGUF header: {err}"),
+            ),
+        };
+        views.push(ModelView {
+            name,
+            path: path_text.clone(),
+            format: "gguf".to_string(),
+            architecture,
+            size,
+            size_human: downloads::human_size(size),
+            weights_path: Some(path_text),
+            runnable,
+            reason,
+            loaded: false,
+        });
+    }
+    views
+}
+
+fn drop_duplicate_weights(views: &mut Vec<ModelView>) {
+    let mut seen = HashSet::new();
+    views.retain(|view| match view.weights_path.as_ref() {
+        Some(path) => seen.insert(path.clone()),
+        None => true,
+    });
+}
+
 /// Every discovered model, GGUF first (those are runnable today).
 pub fn model_views() -> Vec<ModelView> {
     let inventory = read_inventory();
@@ -401,6 +528,8 @@ pub fn model_views() -> Vec<ModelView> {
         })
         .unwrap_or_default();
     views.extend(downloaded_views(llama_available));
+    views.extend(local_model_views(llama_available));
+    drop_duplicate_weights(&mut views);
 
     for view in &mut views {
         view.loaded = loaded.as_ref().is_some_and(|current| {
@@ -540,6 +669,8 @@ fn model_views_without_loaded(llama_available: bool, mlx_available: bool) -> Vec
         })
         .unwrap_or_default();
     views.extend(downloaded_views(llama_available));
+    views.extend(local_model_views(llama_available));
+    drop_duplicate_weights(&mut views);
     views
 }
 
@@ -596,6 +727,38 @@ mod tests {
         assert!(view.reason.contains("inkling2_loop"), "{}", view.reason);
         assert!(view.reason.contains(LLAMA_BUILD), "{}", view.reason);
         assert_eq!(view.architecture.as_deref(), Some("inkling2_loop"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn local_scan_finds_supported_gguf_and_names_it() {
+        let path = test_gguf("local-good", "llama");
+        let views = local_views_from(std::slice::from_ref(&path), true);
+        assert_eq!(views.len(), 1);
+        let view = &views[0];
+        assert!(view.name.ends_with("local-good"), "{}", view.name);
+        assert!(view.runnable, "{}", view.reason);
+        assert_eq!(view.weights_path.as_deref(), Some(path.to_str().unwrap()));
+        assert_eq!(view.architecture.as_deref(), Some("llama"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn local_scan_blocks_unsupported_architecture_with_searchable_reason() {
+        let path = test_gguf("local-bad", "inkling2_loop");
+        let views = local_views_from(&[path.clone()], true);
+        let view = &views[0];
+        assert!(!view.runnable);
+        assert!(view.reason.contains("inkling2_loop"), "{}", view.reason);
+        assert!(view.reason.contains(LLAMA_BUILD), "{}", view.reason);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn local_scan_skips_vision_projectors() {
+        let path = test_gguf("local-clip", "clip");
+        let views = local_views_from(&[path.clone()], true);
+        assert!(views.is_empty());
         let _ = std::fs::remove_file(path);
     }
 

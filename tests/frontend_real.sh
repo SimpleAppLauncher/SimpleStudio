@@ -62,6 +62,9 @@ if [ "$scroll_ok" -eq 1 ]; then
 fi
 
 grep -q 'action="/ui/onboarding"' src/api/ui.rs || { echo "FAIL: onboarding form missing"; fail=1; }
+grep -q 'class="onboarding-detected"' src/api/ui.rs || { echo "FAIL: onboarding model detection missing"; fail=1; }
+grep -q 'name="start_model"' src/api/ui.rs || { echo "FAIL: onboarding start button missing"; fail=1; }
+grep -q 'local_model_views' src/models.rs || { echo "FAIL: runtime model discovery missing"; fail=1; }
 grep -q '"/ui/chat"' src/api/ui.rs || { echo "FAIL: draft chat form missing"; fail=1; }
 grep -q '"/ui/chat/{id}"' src/api/ui.rs || { echo "FAIL: existing chat form missing"; fail=1; }
 grep -q 'class="chat-list"' src/api/ui.rs || { echo "FAIL: conversation library list missing"; fail=1; }

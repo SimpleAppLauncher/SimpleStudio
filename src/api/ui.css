@@ -1118,6 +1118,19 @@ textarea {
   margin-top: var(--space-6);
 }
 
+.onboarding-detected {
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel-muted);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.onboarding-detected strong { color: var(--text); }
+
 .onboarding-form fieldset {
   display: grid;
   gap: var(--space-3);

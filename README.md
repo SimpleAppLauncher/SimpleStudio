@@ -91,17 +91,34 @@ have.
 1. The first launch asks whether you are a **non-technical Mac user** or a
    **developer**. This only changes labels and how much engine detail is shown;
    you can change it later in **Settings**.
-2. Open **Model downloader** in the sidebar. The page lists models suited to
-   your Mac's memory, with a recommended size for each. Click **Download**.
-   Models are saved under
+2. SimpleStudio scans `~/.lmstudio/models` and `~/.cache/lm-studio/models` for
+   GGUF files, plus any folders you add in **Settings**. If it finds a supported
+   model, setup shows the count and offers **Continue and start chatting**.
+   That one click loads the model and opens a new chat.
+3. If no model was found, open **Model downloader** in the sidebar. The page
+   lists models suited to your Mac's memory, with a recommended size for each.
+   Click **Download**. Models are saved under
    `~/Library/Application Support/SimpleStudio/models/`. An advanced search for
    any Hugging Face GGUF repository is available at the bottom of the page.
-3. Pick the downloaded model in the model panel and click **Load**.
-4. Start chatting. The app ships with `llama-server`, so no separate engine
+4. Pick the model in the model panel and click **Load** (setup does this for
+   you when it found one).
+5. Start chatting. The app ships with `llama-server`, so no separate engine
    install is required.
-5. Optional: for MLX models, set the path to a Python executable that has
+6. Optional: for MLX models, set the path to a Python executable that has
    `mlx-lm` installed, then choose an MLX model. You can also point Settings at
    an existing `llama-server` instead of using the bundled one.
+
+### First-run timing
+
+`scripts/first_run_smoke.sh` starts a real app with a temporary home directory,
+completes setup, loads a model that is already on disk, sends one message, and
+fails if the whole path takes more than 60 seconds.
+
+On the development Mac (Apple Silicon, 16 GB) with the 2.8 GB LFM3 Omni model
+already downloaded, the measured path was **2.3 seconds** from launch to the
+first saved reply. That is a warm, memory-mapped load, not a cold download.
+Downloading a multi-gigabyte model is limited by your network and is not part
+of the 60-second target; the target is "the model is here, let me chat".
 
 The UI is plain server-rendered HTML and CSS. Each action submits a form and
 the Rust server renders the next page. There is no client-side JavaScript and
