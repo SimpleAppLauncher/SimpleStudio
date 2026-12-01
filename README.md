@@ -67,8 +67,8 @@ Or remove the quarantine flag from Terminal:
 xattr -dr com.apple.quarantine /Applications/SimpleStudio.app
 ```
 
-A signed and notarized build is on the roadmap. Until then, only download
-SimpleStudio from this repository's Releases page.
+There is no Apple Developer notarization requirement for this build. Until then,
+only download SimpleStudio from this repository's Releases page.
 
 ### Requirements
 
@@ -83,6 +83,18 @@ SimpleStudio does **not** bundle model weights. Open **Model downloader** in the
 sidebar to browse a short, curated list ranked by how well each model fits your
 Mac's memory, then download one. You can also point the app at files you already
 have.
+
+The downloader is a no-JavaScript, LM Studio-style page: search Hugging Face by
+keyword, paste `owner/model`, or paste a full Hugging Face URL; choose the
+recommended GGUF or another quantization; see file size and machine fit. Choose
+4-bit (`Q4_K_M`/`Q4_K_S`/`IQ4_XS`) or higher when your Mac can handle it.
+Downloaded models go to SimpleStudio's models directory; **Settings** can add
+comma-separated local model directories. Only models supported by the bundled
+llama.cpp or your MLX setup are marked runnable.
+
+**Server docs** in the topbar **Developer** panel opens `/ui/docs`, a built-in
+local page documenting the actual local API (`/v1`, `/api`, no client-side
+JavaScript) instead of sending you only to external docs.
 
 ---
 
