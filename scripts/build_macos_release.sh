@@ -122,10 +122,21 @@ for path in "$APP" "$DMG" "$PKG"; do
   fi
 done
 
+# DMG integrity + local checksums. PKG itself stays unsigned; the app inside
+# is ad-hoc signed and nothing is Apple-notarized.
+hdiutil verify "$DMG" >/dev/null
+(
+  cd "$DIST"
+  shasum -a 256 "${DMG##*/}" "${PKG##*/}" "$APP_NAME.app/Contents/MacOS/$APP_NAME" > SHA256SUMS.txt
+  shasum -a 256 -c SHA256SUMS.txt
+)
+
 echo
 echo "Built:"
 echo "  app: $APP"
 echo "  dmg: $DMG"
 echo "  pkg: $PKG"
+echo "  checksums: $DIST/SHA256SUMS.txt"
+echo "  signing: ad-hoc app; unsigned PKG; no Apple notarization"
 echo
 du -sh "$APP" "$DMG" "$PKG"

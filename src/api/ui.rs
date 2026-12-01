@@ -74,6 +74,7 @@ pub fn router() -> Router {
         .route("/ui/download/start", post(download_start))
         .route("/ui/settings", get(settings_page).post(save_settings))
         .route("/ui/logs", get(logs_page))
+        .route("/ui/docs", get(server_docs_page))
 }
 
 pub async fn index() -> Response {
@@ -304,7 +305,7 @@ async fn download_page(Query(query): Query<DownloadQuery>) -> Html<String> {
         .as_deref()
         .filter(|value| !value.trim().is_empty())
     {
-        match downloads::repo_files(repo).await {
+        match downloads::repo_files_with_sizes(repo).await {
             Ok(found) => files = found,
             Err(err) => error = Some(err.to_string()),
         }
@@ -347,7 +348,8 @@ async fn download_search(Form(form): Form<DownloadSearchForm>) -> Redirect {
         .map(str::trim)
         .filter(|v| !v.is_empty())
     {
-        return Redirect::to(&format!("/ui/download?repo={}", encode_component(repo)));
+        let repo = normalize_hf_repo_input(repo).unwrap_or_else(|| repo.to_string());
+        return Redirect::to(&format!("/ui/download?repo={}", encode_component(&repo)));
     }
     let q = form.q.as_deref().unwrap_or("").trim();
     Redirect::to(&format!("/ui/download?q={}", encode_component(q)))
@@ -371,6 +373,46 @@ async fn download_start(Form(form): Form<DownloadStartForm>) -> Redirect {
             encode_component(&err.to_string())
         )),
     }
+}
+
+fn normalize_hf_repo_input(input: &str) -> Option<String> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+
+    let input = input
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(input)
+        .trim_end_matches('/');
+    let rest = input
+        .strip_prefix("https://huggingface.co/")
+        .or_else(|| input.strip_prefix("http://huggingface.co/"))
+        .or_else(|| input.strip_prefix("huggingface.co/"))
+        .unwrap_or(input);
+
+    // Hugging Face repo ids are exactly owner/model. Anything after that
+    // (tree/main, resolve/main, a file name, etc.) is not part of the repo id.
+    let mut parts = rest.split('/').filter(|part| !part.is_empty());
+    let owner = parts.next()?;
+    let model = parts.next()?;
+
+    if owner.is_empty()
+        || model.is_empty()
+        || owner.contains(char::is_whitespace)
+        || model.contains(char::is_whitespace)
+    {
+        return None;
+    }
+
+    // A bare keyword (one segment) is not a repo id; download_search still
+    // handles keyword search separately.
+    Some(format!("{owner}/{model}"))
+}
+
+fn hf_model_url(repo: &str) -> String {
+    format!("https://huggingface.co/{repo}")
 }
 
 fn encode_component(value: &str) -> String {
@@ -684,6 +726,15 @@ struct SettingsForm {
     mlx_port: Option<String>,
     auto_start_mlx: Option<String>,
     user_kind: Option<String>,
+    model_dirs: Option<String>,
+}
+
+fn parse_model_dirs(raw: &str) -> Vec<String> {
+    raw.split([',', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 async fn save_settings(Form(form): Form<SettingsForm>) -> Response {
@@ -726,6 +777,9 @@ async fn save_settings(Form(form): Form<SettingsForm>) -> Response {
     }
     settings.auto_start_llama = form.auto_start_llama.is_some();
     settings.auto_start_mlx = form.auto_start_mlx.is_some();
+    if let Some(raw_model_dirs) = form.model_dirs {
+        settings.model_dirs = parse_model_dirs(&raw_model_dirs);
+    }
     if let Some(kind) = form.user_kind {
         if matches!(kind.as_str(), "developer" | "nontechnical" | "unset") {
             settings.user_kind = kind;
@@ -896,6 +950,7 @@ fn server_control(
       <nav aria-label="Developer links">
         <a href="/ui/logs">Logs</a>
         <a href="/ui/settings">Engine &amp; ports</a>
+        <a href="/ui/docs">Server docs</a>
       </nav>
     </div>
   </details>
@@ -1210,7 +1265,7 @@ fn download_html(
     catalog_models: &[catalog::CatalogModel],
     repo: &str,
     query: &str,
-    files: &[String],
+    files: &[(String, u64)],
     results: &[String],
     done: bool,
     done_repo: Option<&str>,
@@ -1236,16 +1291,30 @@ fn download_html(
 
     let file_rows = files
         .iter()
-        .map(|name| {
+        .map(|(name, size)| {
+            let fit = catalog::fit_for(*size, memory);
+            let size_label = if *size == 0 {
+                "size unknown".to_string()
+            } else {
+                downloads::human_size(*size)
+            };
+            let recommended = if name.to_ascii_uppercase().contains("Q4_K_M") {
+                r#" <span class="fit-badge fit-great">Recommended</span>"#
+            } else {
+                ""
+            };
             format!(
                 r#"<form method="post" action="/ui/download/start" class="result-row">
   <input type="hidden" name="repo" value="{}">
   <input type="hidden" name="file" value="{}">
-  <button class="result download-result" type="submit"><span>{}</span><small>Download</small></button>
+  <button class="result download-result" type="submit"><span>{}</span><small>Download · {} · {}</small>{}</button>
 </form>"#,
                 escape_html(repo),
                 escape_html(name),
-                escape_html(name)
+                escape_html(name),
+                escape_html(&size_label),
+                escape_html(fit.label()),
+                recommended
             )
         })
         .collect::<String>();
@@ -1389,7 +1458,8 @@ fn download_html(
     <span class="fit-badge {fit_class}">{fit_label}</span>
   </header>
   <p class="model-blurb">{blurb}</p>
-  <p class="model-meta">Recommended file: {file} · {size}</p>
+  <p class="model-meta">Recommended file: {file} · {size} · 4-bit Q4_K_M or higher when your Mac can run it</p>
+  <p class="model-meta"><a href="{hf_url}">View on Hugging Face</a></p>
   {downloaded_note}
   <div class="model-actions">
     <form method="POST" action="/ui/download/start" aria-label="Download {name}">
@@ -1408,6 +1478,7 @@ fn download_html(
             blurb = escape_html(&model.blurb),
             file = escape_html(&model.file),
             size = catalog::size_label(model.size),
+            hf_url = escape_html(&hf_model_url(&model.repo)),
             downloaded_note = downloaded_note,
             alternatives_block = alternatives_block,
         )
@@ -1437,23 +1508,21 @@ fn download_html(
   {notice}
   <div class="download-workspace">
     <aside class="model-browser" aria-label="Local model catalog" aria-describedby="models-description">
+      <section class="panel download-panel download-search-panel" aria-label="Search Hugging Face repositories">
+        <h2>Find any GGUF model</h2>
+        <p class="hint">Keyword, <code>owner/model</code>, or full Hugging Face URL. Choose 4-bit or higher if your Mac can handle it.</p>
+        <form method="post" action="/ui/download/search" class="download-form" aria-label="Search Hugging Face">
+          <label class="field wide" for="hugging-face-query"><span>Search Hugging Face</span><input id="hugging-face-query" name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF" autocomplete="off"></label>
+          <button class="button" type="submit">Search</button>
+        </form>
+        <form method="post" action="/ui/download/search" class="download-form" aria-label="Open repository">
+          <label class="field wide" for="repository-id"><span>Or paste a repository id / URL</span><input id="repository-id" name="repo" value="{repo}" placeholder="owner/model-GGUF or https://huggingface.co/owner/model-GGUF" autocomplete="off"></label>
+          <button class="button" type="submit">Open repository</button>
+        </form>
+      </section>
+      {result_block}
+      {file_block}
       <div class="model-browser-list" tabindex="0" aria-label="Scrollable models">{catalog_block}</div>
-      <details class="search-details">
-        <summary>Search all of Hugging Face</summary>
-        <p class="hint">Advanced: find another GGUF repository by name or paste its id.</p>
-        <section class="panel download-panel" aria-label="Search Hugging Face repositories">
-          <form method="post" action="/ui/download/search" class="download-form" aria-label="Search Hugging Face">
-            <label class="field wide" for="hugging-face-query"><span>Search Hugging Face</span><input id="hugging-face-query" name="q" value="{query}" placeholder="e.g. Qwen2.5 3B GGUF" autocomplete="off"></label>
-            <button class="button" type="submit">Search</button>
-          </form>
-          <form method="post" action="/ui/download/search" class="download-form" aria-label="Open repository">
-            <label class="field wide" for="repository-id"><span>Or paste a repository id</span><input id="repository-id" name="repo" value="{repo}" placeholder="owner/model-GGUF" autocomplete="off"></label>
-            <button class="button" type="submit">Open repository</button>
-          </form>
-        </section>
-        {result_block}
-        {file_block}
-      </details>
       <section class="download-section downloaded-section" aria-labelledby="downloaded-models-title">
         <h2 id="downloaded-models-title">Downloaded models</h2>
         {downloaded_block}
@@ -1518,6 +1587,7 @@ fn settings_html(settings: &AppSettings) -> String {
       <label class="field" for="llama-threads"><span>llama.cpp threads</span><input id="llama-threads" type="text" name="llama_threads" value="{threads}" inputmode="numeric" autocomplete="off"></label>
       <label class="field wide" for="llama-server-path"><span>llama-server path</span><input id="llama-server-path" type="text" name="llama_server_path" value="{llama_path}" placeholder="/path/to/llama-server" autocomplete="off"></label>
       <label class="field wide" for="mlx-python-path"><span>MLX Python path</span><input id="mlx-python-path" type="text" name="mlx_python_path" value="{mlx_path}" placeholder="Optional" autocomplete="off"></label>
+      <label class="field wide" for="model-dirs"><span>Models directory</span><textarea id="model-dirs" name="model_dirs" rows="2" placeholder="~/.lmstudio/models, /path/to/other-models">{model_dirs}</textarea></label>
     </div>
     <label class="check" for="auto-start-llama"><input id="auto-start-llama" type="checkbox" name="auto_start_llama" value="on" {auto_llama}> Start llama.cpp when SimpleStudio opens</label>
     <label class="check" for="auto-start-mlx"><input id="auto-start-mlx" type="checkbox" name="auto_start_mlx" value="on" {auto_mlx}> Start MLX when SimpleStudio opens</label>
@@ -1543,9 +1613,90 @@ fn settings_html(settings: &AppSettings) -> String {
         threads = settings.llama_threads,
         llama_path = escape_html(settings.llama_server_path.as_deref().unwrap_or("")),
         mlx_path = escape_html(settings.mlx_python_path.as_deref().unwrap_or("")),
+        model_dirs = escape_html(&settings.model_dirs.join(", ")),
         auto_llama = checked(settings.auto_start_llama),
         auto_mlx = checked(settings.auto_start_mlx),
         theme_class = theme_class(settings),
+    )
+}
+
+async fn server_docs_page() -> Html<String> {
+    Html(server_docs_html(&AppSettings::load()))
+}
+
+fn server_docs_html(settings: &AppSettings) -> String {
+    let api_port = match bound_port() {
+        0 => settings.effective_port(),
+        port => port,
+    };
+    let endpoint = format!("http://127.0.0.1:{api_port}/v1");
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server docs · SimpleStudio</title>
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body class="app-body">
+<main class="page wide-page docs-scroll" aria-labelledby="server-docs-title">
+  <a class="back-link" href="/"><span aria-hidden="true">←</span> Back to chat</a>
+  <header>
+    <p class="eyebrow">Developer</p>
+    <h1 id="server-docs-title">Server docs</h1>
+    <p class="lede">SimpleStudio serves a local OpenAI-compatible API on <code>{endpoint}</code>. This page is served by SimpleStudio itself; no JavaScript is used. Served at <code>/ui/docs</code>.</p>
+  </header>
+
+  <section class="panel docs-panel" aria-labelledby="local-server">
+    <h2 id="local-server">Local server</h2>
+    <p>The API listener starts automatically on <code>127.0.0.1:{api_port}</code>. It stays local by default. The topbar <strong>Start server</strong> / <strong>Stop server</strong> buttons control the loaded model engine used by chat, not the API listener itself.</p>
+    <p>A chat request will fail clearly if no model is loaded. Load a model from the picker or call the model-management endpoints below.</p>
+  </section>
+
+  <section class="panel docs-panel" aria-labelledby="openai-compatible">
+    <h2 id="openai-compatible">OpenAI-compatible endpoints</h2>
+    <ul>
+      <li><code>GET /v1/models</code> — list models known to SimpleStudio.</li>
+      <li><code>POST /v1/chat/completions</code> — chat completions; OpenAI-style request JSON.</li>
+      <li><code>POST /api/models/load</code> — load a model; JSON <code>name</code> (inventory name) or <code>path</code> (model directory / GGUF weights path); at least one is required. Example: <code>{{"name":"model"}}</code>.</li>
+      <li><code>POST /api/models/unload</code> — unload the current model.</li>
+    </ul>
+    <pre><code>curl http://127.0.0.1:{api_port}/v1/chat/completions   -H "Content-Type: application/json"   -d '{{"model":"local-model","messages":[{{"role":"user","content":"Hello"}}],"max_tokens":256}}'</code></pre>
+  </section>
+
+  <section class="panel docs-panel" aria-labelledby="model-management">
+    <h2 id="model-management">Model management</h2>
+    <ul>
+      <li><code>GET /api/models</code> — model inventory with runnable state and reasons.</li>
+      <li><code>POST /api/models/load</code> — start a local GGUF/MLX model.</li>
+      <li><code>POST /api/models/unload</code> — stop the current model.</li>
+      <li><code>GET /api/backends</code> — backend/engine status.</li>
+      <li><code>GET /api/settings</code> — read current settings.</li>
+      <li><code>POST /api/settings</code> — save settings JSON. Local-only; no separate access control.</li>
+    </ul>
+  </section>
+
+  <section class="panel docs-panel" aria-labelledby="diagnostics">
+    <h2 id="diagnostics">Diagnostics</h2>
+    <ul>
+      <li><code>GET /api/status</code> — server/model status.</li>
+      <li><code>GET /api/logs</code> — recent app and engine logs.</li>
+      <li><a href="/ui/logs">Open logs page</a></li>
+      <li><a href="/ui/download">Open model downloader</a></li>
+      <li><a href="/ui/settings">Open settings</a></li>
+    </ul>
+  </section>
+
+  <section class="panel docs-panel" aria-labelledby="notes">
+    <h2 id="notes">What this is not</h2>
+    <p>This is not a full LM Studio clone. There is no separate remote server mode, no idle eviction, no embeddings API, and no other compatibility family on this page. Keep the listener bound to localhost.</p>
+  </section>
+</main>
+</body>
+</html>"#,
+        endpoint = escape_html(&endpoint),
+        api_port = api_port,
     )
 }
 
@@ -1678,6 +1829,35 @@ mod tests {
     }
 
     #[test]
+    fn hf_repo_input_accepts_keywords_urls_and_ids() {
+        assert_eq!(normalize_hf_repo_input("llama"), None);
+        assert_eq!(
+            normalize_hf_repo_input("owner/model"),
+            Some("owner/model".to_string())
+        );
+        assert_eq!(
+            normalize_hf_repo_input("https://huggingface.co/owner/model-GGUF"),
+            Some("owner/model-GGUF".to_string())
+        );
+        assert_eq!(
+            normalize_hf_repo_input("https://huggingface.co/owner/model-GGUF/tree/main"),
+            Some("owner/model-GGUF".to_string())
+        );
+        assert_eq!(
+            normalize_hf_repo_input(
+                "https://huggingface.co/owner/model-GGUF/resolve/main/model.Q4_K_M.gguf"
+            ),
+            Some("owner/model-GGUF".to_string())
+        );
+        assert_eq!(normalize_hf_repo_input(""), None);
+        assert_eq!(normalize_hf_repo_input("   "), None);
+        assert_eq!(
+            hf_model_url("owner/model-GGUF"),
+            "https://huggingface.co/owner/model-GGUF".to_string()
+        );
+    }
+
+    #[test]
     fn html_escaping_blocks_markup_and_attribute_breakout() {
         let escaped = escape_html(r#"<script>alert("x")</script> & 'quoted'"#);
         assert_eq!(
@@ -1732,6 +1912,46 @@ mod tests {
         assert!(page.contains("We&#39;ll help you check") || page.contains("We'll help you check"));
         assert!(!page.contains("name=\"start_model\""));
         assert!(!page.contains("Continue and start chatting"));
+    }
+
+    #[test]
+    fn models_directory_setting_is_trimmed_comma_separated_and_omission_safe() {
+        let parsed = parse_model_dirs(" ~/models/a , /models/b,, \n ~/models/c , /models/d ");
+        assert_eq!(
+            parsed,
+            vec![
+                "~/models/a".to_string(),
+                "/models/b".to_string(),
+                "~/models/c".to_string(),
+                "/models/d".to_string(),
+            ]
+        );
+        assert!(parse_model_dirs("").is_empty());
+        let form: SettingsForm = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(form.model_dirs.is_none());
+    }
+
+    #[test]
+    fn server_docs_lists_only_real_local_api_and_no_js() {
+        let page = server_docs_html(&AppSettings::default());
+        assert!(page.contains("/ui/docs"));
+        assert!(page.contains("/v1/chat/completions"));
+        assert!(page.contains("/v1/models"));
+        assert!(page.contains("GET /api/status"));
+        assert!(page.contains("GET /api/logs"));
+        assert!(page.contains("POST /api/models/load"));
+        assert!(page.contains("<code>name</code>"));
+        assert!(page.contains("<code>path</code>"));
+        assert!(!page.contains("<code>name</code> or <code>model</code>"));
+        assert!(page.contains("POST /api/models/unload"));
+        assert!(page.contains("http://127.0.0.1:1234/v1"));
+        assert!(page.contains("app-body"));
+        assert!(page.contains("docs-scroll"));
+        assert!(!page.contains("page-body"));
+        assert!(!page.contains("<script"));
+        assert!(!page.contains("api/v1"));
+        assert!(!page.to_ascii_lowercase().contains("anthropic"));
+        assert!(!page.to_ascii_lowercase().contains("auth token"));
     }
 
     #[test]
@@ -1877,6 +2097,68 @@ mod tests {
         assert!(page.contains("class=\"button primary download-primary\""));
         assert!(page.contains("method=\"POST\""));
         assert!(page.contains("action=\"/ui/download/start\""));
+        assert!(!page.contains("<script"));
+    }
+
+    #[test]
+    fn arbitrary_hf_repo_files_include_size_fit_and_recommendation() {
+        let models = [synthetic_model("First model")];
+        let files = vec![
+            ("model-Q8_0.gguf".to_string(), 2_097_152u64),
+            ("model-Q4_K_M.gguf".to_string(), 1_048_576u64),
+        ];
+        let page = download_html(
+            &AppSettings::default(),
+            Some(16 * 1024 * 1024 * 1024),
+            &models,
+            "owner/model-GGUF",
+            "",
+            &files,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert!(page.contains("model-Q4_K_M.gguf"));
+        assert!(page.contains("1.0 MB"));
+        assert!(page.contains("2.0 MB"));
+        assert!(page.contains("fit-badge"));
+        assert!(page.contains("Recommended"));
+        assert!(page.contains("name=\"file\" value=\"model-Q4_K_M.gguf\""));
+    }
+
+    #[test]
+    fn downloader_surfaces_visible_hf_search_and_quantization_choices() {
+        let models = [synthetic_model("First model")];
+        let page = download_html(
+            &AppSettings::default(),
+            None,
+            &models,
+            "",
+            "",
+            &[],
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert!(page.contains("action=\"/ui/download/search\""));
+        assert!(page.contains("name=\"q\""));
+        assert!(page.contains("name=\"repo\""));
+        assert!(page.contains("Q4_K_M") || page.contains("Other sizes"));
+        assert!(page.contains("4-bit"));
+        assert!(page.contains("1.0 KB"));
+        assert!(
+            page.find("action=\"/ui/download/search\"")
+                .unwrap_or(usize::MAX)
+                < page.find("<details").unwrap_or(usize::MAX)
+        );
         assert!(!page.contains("<script"));
     }
 
