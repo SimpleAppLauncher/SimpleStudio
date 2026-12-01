@@ -331,14 +331,27 @@ pub fn downloaded_views_from(
         .map(|model| {
             let path = std::path::Path::new(&model.path);
             let exists = path.is_file();
+            let projector = model.file.to_ascii_lowercase().contains("mmproj");
             let (architecture, runnable, reason) = if !exists {
                 (
                     None,
                     false,
                     "The downloaded model file is missing.".to_string(),
                 )
+            } else if projector {
+                (
+                    None,
+                    false,
+                    "This is a vision projector (mmproj), not a standalone chat model.".to_string(),
+                )
             } else {
                 match crate::gguf::read_architecture(path) {
+                    Ok(arch) if matches!(arch.as_deref(), Some("clip") | Some("t5encoder")) => (
+                        arch,
+                        false,
+                        "This is a vision or text projector (clip/t5encoder), not a standalone chat model."
+                            .to_string(),
+                    ),
                     Ok(arch) => {
                         let (runnable, reason) = runnability(
                             "gguf",
@@ -603,6 +616,28 @@ mod tests {
         let views = downloaded_views_from(&[downloaded(&missing, "Missing")], true);
         assert!(!views[0].runnable);
         assert!(views[0].reason.contains("missing"), "{}", views[0].reason);
+    }
+
+    #[test]
+    fn downloaded_mmproj_or_clip_files_are_not_runnable() {
+        let path = test_gguf("clip", "clip");
+        let mut projector = downloaded(&path, "Projector");
+        projector.file = "mmproj-model.gguf".to_string();
+        let views = downloaded_views_from(&[projector], true);
+        assert!(!views[0].runnable);
+        assert!(
+            views[0].reason.to_lowercase().contains("projector"),
+            "{}",
+            views[0].reason
+        );
+        let _ = std::fs::remove_file(path);
+
+        let path = test_gguf("mmproj-name", "llama");
+        let mut named_mmproj = downloaded(&path, "Named mmproj");
+        named_mmproj.file = "mmproj-llama.gguf".to_string();
+        let views = downloaded_views_from(&[named_mmproj], true);
+        assert!(!views[0].runnable);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -120,13 +120,18 @@ pub async fn draft_page() -> Html<String> {
     Html(chat_page(&settings, None, take_notice()))
 }
 
+fn chat_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 pub async fn chat_route(Path(id): Path<String>) -> Response {
     let settings = AppSettings::load();
     match chats::load(&id) {
         Ok(chat) => Html(chat_page(&settings, Some(&chat), take_notice())).into_response(),
         Err(err) => {
             set_notice(NoticeKind::Error, format!("Could not open chat: {err}"));
-            Redirect::to("/").into_response()
+            Redirect::to("/ui/new-chat").into_response()
         }
     }
 }
@@ -156,6 +161,7 @@ fn target_redirect(return_to: Option<&str>) -> Redirect {
 }
 
 pub async fn rename_chat(Path(id): Path<String>, Form(form): Form<RenameForm>) -> Response {
+    let _guard = chat_lock().lock().await;
     let _settings = AppSettings::load();
     match chats::rename(&id, &form.title) {
         Ok(_) => {
@@ -181,6 +187,7 @@ pub async fn delete_confirm(Path(id): Path<String>) -> Response {
 }
 
 pub async fn delete_chat(Path(id): Path<String>) -> Response {
+    let _guard = chat_lock().lock().await;
     match chats::delete(&id) {
         Ok(()) => {
             set_notice(NoticeKind::Success, "Chat deleted.");
@@ -382,6 +389,11 @@ pub struct ChatForm {
 }
 
 pub async fn create_chat(Form(form): Form<ChatForm>) -> Response {
+    let _guard = chat_lock().lock().await;
+    if form.message.trim().is_empty() {
+        set_notice(NoticeKind::Error, "Type a message before sending.");
+        return Redirect::to("/ui/new-chat").into_response();
+    }
     let mut chat = match chats::create(None) {
         Ok(chat) => chat,
         Err(err) => {
@@ -394,11 +406,16 @@ pub async fn create_chat(Form(form): Form<ChatForm>) -> Response {
 }
 
 pub async fn send_chat(Path(id): Path<String>, Form(form): Form<ChatForm>) -> Response {
+    let _guard = chat_lock().lock().await;
+    if form.message.trim().is_empty() {
+        set_notice(NoticeKind::Error, "Type a message before sending.");
+        return Redirect::to(&format!("/ui/chat/{id}")).into_response();
+    }
     let mut chat = match chats::load(&id) {
         Ok(chat) => chat,
         Err(err) => {
             set_notice(NoticeKind::Error, format!("Could not open chat: {err}"));
-            return Redirect::to("/").into_response();
+            return Redirect::to("/ui/new-chat").into_response();
         }
     };
     process_message(&mut chat, form).await;
@@ -524,13 +541,38 @@ async fn read_chat_response(response: Response) -> Result<String, String> {
     }
 
     match serde_json::from_slice::<Value>(&bytes) {
-        Ok(value) => Ok(value["choices"][0]["message"]["content"]
-            .as_str()
-            .or_else(|| value["choices"][0]["text"].as_str())
-            .filter(|text| !text.trim().is_empty())
-            .unwrap_or("The model returned an empty response.")
-            .to_string()),
-        Err(_) => Ok(text),
+        Ok(value) => {
+            let content = value["choices"][0]["message"]["content"]
+                .as_str()
+                .or_else(|| value["choices"][0]["text"].as_str())
+                .map(str::trim)
+                .filter(|text| !text.is_empty());
+            match content {
+                Some(text) => Ok(text.to_string()),
+                None => {
+                    let reasoning = value["choices"][0]["message"]["reasoning_content"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty());
+                    match reasoning {
+                        Some(text) => Err(format!(
+                            "The model returned reasoning but no answer. Try again or raise Max tokens. Reasoning: {}",
+                            text.chars().take(500).collect::<String>()
+                        )),
+                        None => Err(
+                            "The model returned an empty response. Try again or raise Max tokens."
+                                .to_string(),
+                        ),
+                    }
+                }
+            }
+        }
+        Err(_) => {
+            let short: String = text.chars().take(500).collect();
+            Err(format!(
+                "The model returned a response that was not JSON (HTTP {status}): {short}"
+            ))
+        }
     }
 }
 
@@ -551,11 +593,16 @@ fn model_error(name: &str, format: &str, err: impl std::fmt::Display) -> String 
     let engine = if format == "mlx" {
         "mlx-lm"
     } else {
-        "llama.cpp b12359"
+        "llama.cpp"
     };
     let arch = models::find_model(name)
         .and_then(|m| m.architecture)
         .unwrap_or_else(|| "unknown".to_string());
+    let engine = if format == "mlx" {
+        engine.to_string()
+    } else {
+        format!("{engine} {}", models::LLAMA_BUILD)
+    };
     format!("{engine} could not load '{name}' (architecture '{arch}'): {err}")
 }
 
@@ -870,6 +917,44 @@ fn sidebar_chats(active: Option<&str>, summaries: &[chats::ChatSummary]) -> Stri
     format!(r#"<nav class="chat-list" aria-label="Chats">{items}</nav>"#)
 }
 
+fn model_cards(views: &[models::ModelView]) -> String {
+    if views.is_empty() {
+        return "<p class=\"model-empty\">No models found yet. Use Model downloader.</p>"
+            .to_string();
+    }
+    views
+        .iter()
+        .map(|view| {
+            let disabled = if view.runnable { "" } else { " disabled" };
+            let checked = if view.loaded { " checked" } else { "" };
+            let unavailable = if view.runnable { "" } else { " unavailable" };
+            let reason = if view.runnable {
+                String::new()
+            } else {
+                format!(
+                    "<small class=\"model-reason\">{}</small>",
+                    escape_html(&view.reason)
+                )
+            };
+            format!(
+                r#"<label class="model-choice{unavailable}">
+      <input type="radio" name="name" value="{}"{}{}>
+      <span class="model-choice-main"><strong>{}</strong><small>{} · {}</small>{}</span>
+      <span class="model-choice-meta">{}</span>
+    </label>"#,
+                escape_html(&view.name),
+                checked,
+                disabled,
+                escape_html(&view.name),
+                escape_html(&view.format),
+                escape_html(view.architecture.as_deref().unwrap_or("unknown")),
+                reason,
+                escape_html(&view.size_human),
+            )
+        })
+        .collect::<String>()
+}
+
 fn chat_page_with(
     settings: &AppSettings,
     chat: Option<&chats::Chat>,
@@ -878,44 +963,14 @@ fn chat_page_with(
 ) -> String {
     let views = models::model_views();
     let loaded = models::loaded_model();
-    let model_cards = if views.is_empty() {
-        "<p class=\"model-empty\">No models found yet. Use Model downloader.</p>".to_string()
-    } else {
-        views
-            .iter()
-            .map(|view| {
-                let disabled = if view.runnable { "" } else { " disabled" };
-                let checked = if view.loaded { " checked" } else { "" };
-                let unavailable = if view.runnable { "" } else { " unavailable" };
-                let reason = if view.runnable {
-                    ""
-                } else {
-                    view.reason.as_str()
-                };
-                format!(
-                    r#"<label class="model-choice{unavailable}">
-      <input type="radio" name="name" value="{}"{}{}>
-      <span class="model-choice-main"><strong>{}</strong><small>{} · {}</small></span>
-      <span class="model-choice-meta">{}<span class="sr-only">{}</span></span>
-    </label>"#,
-                    escape_html(&view.name),
-                    checked,
-                    disabled,
-                    escape_html(&view.name),
-                    escape_html(&view.format),
-                    escape_html(view.architecture.as_deref().unwrap_or("unknown")),
-                    escape_html(&view.size_human),
-                    escape_html(reason)
-                )
-            })
-            .collect::<String>()
-    };
+    let model_cards = model_cards(&views);
 
     let active_id = chat.map(|c| c.id.as_str());
     let return_to = active_id.unwrap_or("new");
     let action = active_id
         .map(|id| format!("/ui/chat/{id}"))
         .unwrap_or_else(|| "/ui/chat".to_string());
+    let action_attr = escape_html(&action);
     let title = chat.map(|c| c.title.as_str()).unwrap_or("New chat");
 
     let messages = chat
@@ -946,6 +1001,7 @@ fn chat_page_with(
         .unwrap_or_default();
 
     let empty_state = if messages.is_empty() {
+        let action = &action_attr;
         format!(
             r#"<section class="empty-state" aria-labelledby="empty-state-title">
   <p class="eyebrow">Start a local conversation</p>
@@ -1087,7 +1143,7 @@ fn chat_page_with(
         chat_actions = chat_actions,
         notice = notice_html(notice),
         generation = generation,
-        action = escape_html(&action),
+        action = action_attr,
         return_to = escape_html(return_to),
         theme_class = theme_class(settings),
     )
@@ -1962,5 +2018,58 @@ mod tests {
         assert!(page.contains("name=\"temperature\" value=\"0.3\""));
         assert!(page.contains("name=\"stop\" value=\"END\""));
         assert!(page.contains("generation-settings"));
+    }
+
+    #[test]
+    fn empty_state_escapes_an_untrusted_chat_id() {
+        let mut chat = fixture_chat("Unsafe", vec![]);
+        chat.id = "x\"><img src=x onerror=alert(1)>".to_string();
+        let page = chat_page_with(&AppSettings::default(), Some(&chat), &[], None);
+        assert!(
+            !page.contains("<img src=x"),
+            "untrusted id broke out of action"
+        );
+        assert!(page.contains("&lt;img src=x"));
+    }
+
+    #[tokio::test]
+    async fn empty_model_completion_is_an_error() {
+        let response = Response::new(axum::body::Body::from(
+            r#"{"choices":[{"message":{"content":""}}]}"#,
+        ));
+        assert!(read_chat_response(response).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn non_json_model_completion_is_an_error() {
+        let response = Response::new(axum::body::Body::from("upstream proxy said no"));
+        assert!(read_chat_response(response).await.is_err());
+    }
+
+    #[test]
+    fn notice_gets_its_own_full_width_composer_row() {
+        assert!(CSS.contains(".composer-wrap > .notice"));
+        assert!(CSS.contains("grid-column: 1 / -1"));
+    }
+
+    #[test]
+    fn unavailable_model_explains_itself_visibly() {
+        let view = models::ModelView {
+            name: "Blocked".to_string(),
+            path: "/tmp/blocked.gguf".to_string(),
+            format: "gguf".to_string(),
+            architecture: Some("inkling2_loop".to_string()),
+            size: 1,
+            size_human: "1 B".to_string(),
+            weights_path: Some("/tmp/blocked.gguf".to_string()),
+            runnable: false,
+            reason: "llama.cpp b12359 does not support the 'inkling2_loop' architecture"
+                .to_string(),
+            loaded: false,
+        };
+        let html = model_cards(&[view]);
+        assert!(html.contains("model-reason"));
+        assert!(html.contains("inkling2_loop"));
+        assert!(!html.contains("sr-only"));
     }
 }

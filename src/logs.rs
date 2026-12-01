@@ -173,6 +173,21 @@ pub fn tail_source(source: &str, limit: usize) -> Vec<LogLine> {
     matching
 }
 
+/// Newest lines from one source at or after `since`, capped at `limit`.
+/// `since` is an RFC3339 timestamp; timestamps sort lexicographically.
+pub fn tail_source_since(source: &str, since: &str, limit: usize) -> Vec<LogLine> {
+    let lines = buffer().lock().unwrap_or_else(|err| err.into_inner());
+    let mut matching = lines
+        .iter()
+        .filter(|line| line.source == source && line.ts.as_str() >= since)
+        .rev()
+        .take(limit)
+        .cloned()
+        .collect::<Vec<_>>();
+    matching.reverse();
+    matching
+}
+
 pub fn len() -> usize {
     buffer().lock().unwrap_or_else(|err| err.into_inner()).len()
 }
@@ -219,6 +234,19 @@ mod tests {
         assert_eq!(only_a[0].line, "a-2");
         assert_eq!(only_a[1].line, "a-3");
         assert!(tail_source("filter-test-never", 5).is_empty());
+    }
+
+    #[test]
+    fn tail_source_since_skips_output_from_a_previous_run() {
+        let _guard = test_guard();
+        push("since-test", "old-line");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let since = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        push("since-test", "new-line");
+        let lines = tail_source_since("since-test", &since, 8);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].line, "new-line");
     }
 
     #[test]

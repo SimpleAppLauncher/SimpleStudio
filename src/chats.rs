@@ -140,23 +140,30 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!(
-        "{}.tmp",
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("json")
-    ));
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("json");
+    let tmp = path.with_extension(format!("{extension}.{}.tmp", Uuid::new_v4()));
     let result = (|| -> Result<()> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&tmp)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
         set_private_mode(&file)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&tmp, path)?;
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
         Ok(())
     })();
     if result.is_err() {
@@ -172,18 +179,23 @@ fn write_chat(dir: &Path, chat: &mut Chat) -> Result<()> {
     write_bytes_atomic(&dir.join(format!("{}.json", chat.id)), bytes.as_bytes())
 }
 
+fn check_loaded_chat(chat: &mut Chat, expected_id: &str) -> Result<()> {
+    validate_chat(chat)?;
+    if chat.id != expected_id {
+        return Err(anyhow!(
+            "stored chat id '{}' does not match the file name '{expected_id}'",
+            chat.id
+        ));
+    }
+    Ok(())
+}
+
 fn read_chat(dir: &Path, id: &str) -> Result<Chat> {
     validate_id(id)?;
     let path = dir.join(format!("{id}.json"));
     let bytes = fs::read(&path).with_context(|| format!("read chat {}", path.display()))?;
-    let chat: Chat = serde_json::from_slice(&bytes).context("parse chat JSON")?;
-    if chat.schema_version != SCHEMA_VERSION {
-        return Err(anyhow!(
-            "unsupported chat schema version {}; expected {}",
-            chat.schema_version,
-            SCHEMA_VERSION
-        ));
-    }
+    let mut chat: Chat = serde_json::from_slice(&bytes).context("parse chat JSON")?;
+    check_loaded_chat(&mut chat, id)?;
     Ok(chat)
 }
 
@@ -218,28 +230,29 @@ pub fn list_in(dir: &Path) -> Result<Vec<ChatSummary>> {
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_string();
         match fs::read(&path)
             .context("read chat")
             .and_then(|bytes| serde_json::from_slice::<Chat>(&bytes).context("parse chat"))
         {
-            Ok(chat) if chat.schema_version == SCHEMA_VERSION => {
-                summaries.push(ChatSummary {
+            Ok(mut chat) => match check_loaded_chat(&mut chat, &stem) {
+                Ok(()) => summaries.push(ChatSummary {
                     id: chat.id,
                     title: chat.title,
                     updated_at: chat.updated_at,
                     message_count: chat.messages.len(),
-                });
-            }
-            Ok(chat) => {
-                crate::logs::push(
-                    "chats",
-                    format!(
-                        "Skipping chat {} with schema version {}",
-                        path.display(),
-                        chat.schema_version
-                    ),
-                );
-            }
+                }),
+                Err(err) => {
+                    crate::logs::push(
+                        "chats",
+                        format!("Skipping chat {}: {}", path.display(), err),
+                    );
+                }
+            },
             Err(err) => {
                 crate::logs::push(
                     "chats",
@@ -248,7 +261,11 @@ pub fn list_in(dir: &Path) -> Result<Vec<ChatSummary>> {
             }
         }
     }
-    summaries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    summaries.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| b.id.cmp(&a.id))
+    });
     Ok(summaries)
 }
 
@@ -467,6 +484,45 @@ mod tests {
         assert!(path.exists());
         delete_in(&dir, &chat.id).unwrap();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn load_rejects_a_stored_id_that_does_not_match_the_file() {
+        let dir = temp_dir("stored-id");
+        let mut chat = create_in(&dir, Some("Real")).unwrap();
+        let requested = chat.id.clone();
+        let path = dir.join(format!("{requested}.json"));
+        chat.id = Uuid::new_v4().to_string();
+        std::fs::write(&path, serde_json::to_vec(&chat).unwrap()).unwrap();
+
+        let err = load_in(&dir, &requested).unwrap_err().to_string();
+        assert!(err.contains("does not match"), "{err}");
+        assert!(list_in(&dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn load_rejects_an_invalid_stored_id_and_list_skips_it() {
+        let dir = temp_dir("stored-invalid");
+        let mut chat = create_in(&dir, Some("Real")).unwrap();
+        let requested = chat.id.clone();
+        let path = dir.join(format!("{requested}.json"));
+        chat.id = "not-a-uuid\"><script>".to_string();
+        std::fs::write(&path, serde_json::to_vec(&chat).unwrap()).unwrap();
+
+        assert!(load_in(&dir, &requested).is_err());
+        assert!(list_in(&dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_skips_a_file_with_an_invalid_title() {
+        let dir = temp_dir("stored-title");
+        let mut chat = create_in(&dir, Some("Real")).unwrap();
+        chat.title = "x".repeat(81);
+        let path = dir.join(format!("{}.json", chat.id));
+        std::fs::write(&path, serde_json::to_vec(&chat).unwrap()).unwrap();
+
+        assert!(list_in(&dir).unwrap().is_empty());
+        assert!(load_in(&dir, &chat.id).is_err());
     }
 
     #[test]

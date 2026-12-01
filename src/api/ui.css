@@ -1014,6 +1014,11 @@ textarea {
   padding: 0 var(--gutter);
 }
 
+/* A notice owns its own full-width row; the composer follows beneath it. */
+.composer-wrap > .notice {
+  grid-column: 1 / -1;
+}
+
 .composer {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
@@ -1753,6 +1758,13 @@ textarea {
   line-height: var(--leading-snug);
 }
 
+.model-reason {
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
+}
+
 .model-choice-meta {
   grid-area: meta;
   display: flex;
@@ -2135,6 +2147,7 @@ body.download-body.page-body {
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .notice-error {

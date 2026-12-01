@@ -22,6 +22,7 @@ const MAX_KEY_BYTES: u64 = 1024 * 1024;
 /// Value type 8 is a string; everything else is skipped or recursed into.
 const TYPE_STRING: u32 = 8;
 const MAX_DEPTH: u32 = 8;
+const MAX_ARRAY_ITEMS: u64 = 1_000_000;
 
 /// Return `general.architecture` from a GGUF file, or `None` when the header
 /// has no such key.
@@ -95,6 +96,9 @@ fn skip_value<R: Read>(reader: &mut R, value_type: u32, depth: u32) -> Result<()
         9 => {
             let item_type = read_u32(reader).context("reading array item type")?;
             let count = read_u64(reader).context("reading array length")?;
+            if count > MAX_ARRAY_ITEMS {
+                bail!("GGUF array length {count} exceeds {MAX_ARRAY_ITEMS}");
+            }
             for _ in 0..count {
                 skip_value(reader, item_type, depth + 1)?;
             }
@@ -212,6 +216,25 @@ mod tests {
         std::fs::write(&path, b"not a gguf header").unwrap();
         let err = read_architecture(&path).unwrap_err().to_string();
         assert!(err.contains("GGUF"), "{err}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_an_unbounded_array_length() {
+        let path = temp_path("array-bomb");
+        let mut bytes = Vec::new();
+        bytes.extend(MAGIC);
+        bytes.extend(3u32.to_le_bytes());
+        bytes.extend(0u64.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        push_key(&mut bytes, "tokenizer.ggml.tokens");
+        bytes.extend(9u32.to_le_bytes());
+        bytes.extend(4u32.to_le_bytes());
+        bytes.extend(1_000_001u64.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+
+        let err = format!("{:#}", read_architecture(&path).unwrap_err());
+        assert!(err.contains("array length"), "{err}");
         let _ = std::fs::remove_file(path);
     }
 
