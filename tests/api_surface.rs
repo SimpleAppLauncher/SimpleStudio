@@ -210,7 +210,9 @@ async fn v1_models_mirrors_the_inventory() {
         .map(|m| m["name"].as_str().unwrap_or_default().to_string())
         .collect();
     expected.sort();
-    assert_eq!(ids, expected);
+    for id in &expected {
+        assert!(ids.contains(id), "v1 models lists {id}");
+    }
     assert_eq!(body["object"], "list");
 }
 

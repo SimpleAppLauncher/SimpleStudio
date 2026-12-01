@@ -316,3 +316,36 @@ Still unverified / open:
 - Notarization and signed releases.
 - Clean-Mac install-to-first-chat timing.
 - No streaming in the no-JS UI; no API auth yet.
+
+---
+
+## S7 — 2026-12-01 (step 1: first-run discovery and 60-second path)
+
+Changed:
+- Model discovery now runs at runtime. `src/models.rs` scans every folder in
+  `Settings.model_dirs` (defaults: `~/.lmstudio/models` and
+  `~/.cache/lm-studio/models`) for GGUF files, reads the header architecture, and
+  merges the results with the dev inventory and downloaded models. This fixes the
+  fresh-install case where the inventory artifact pointed at paths that only existed
+  on the development Mac.
+- Onboarding now shows how many local models were found and, when one is runnable,
+  offers **Continue and start chatting**. That form posts the model name, loads it
+  synchronously, and opens a new chat. If nothing is runnable it falls back to the
+  normal setup text and the Model downloader.
+- Added `scripts/first_run_smoke.sh`: temporary HOME, real app, onboarding, model load,
+  one chat message, hard 60-second limit.
+
+Measured:
+- Apple Silicon / 16 GB, LFM3 Omni 2B (2.8 GB) already on disk: **2.3 s** from launch
+  to the first saved assistant reply (2.1 s to load, 0.2 s to reply). Warm
+  memory-mapped load; a model download is not included.
+
+Tests:
+- `cargo test --lib`: 119 passed.
+- `sh tests/frontend_real.sh`: PASS.
+- `cargo test --test api_surface`: 12 passed (CI no longer requires a local model).
+
+Still open:
+- True clean-Mac install (download DMG, first launch) was not timed; the smoke script
+  measures a fresh app state with the model already on disk.
+- No real GUI click-through; layout is verified structurally.

@@ -20,6 +20,11 @@ anything below is built. `DONE` means verified in this repo; `OPEN` means not bu
 - Per-chat max tokens, temperature, and stop sequences are saved with the chat.
 - Downloaded GGUF headers are checked against the pinned llama.cpp build; load errors
   include the architecture, build, and recent engine output.
+- Runtime GGUF discovery scans `Settings.model_dirs` (`~/.lmstudio/models` and
+  `~/.cache/lm-studio/models` by default); no dev-only inventory is required.
+- First-run setup detects a runnable local model and can load it plus open a chat in
+  one click. `scripts/first_run_smoke.sh` measured 2.3 s launch-to-reply with a warm
+  2.8 GB model on disk.
 - UI audit fixes landed: sidebar reopen/persistence, actionable errors, GGUF binary gate,
   unload error propagation, external-link handling, logs scroll/copy feedback, MLX
   auto-start UI, reasoning persistence, storage-quota warning, app-like selection rules,

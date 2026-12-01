@@ -61,7 +61,10 @@ impl Default for AppSettings {
             theme: "auto".to_string(),
             port: 1234,
             host: "127.0.0.1".to_string(),
-            model_dirs: vec!["~/.lmstudio/models".to_string()],
+            model_dirs: vec![
+                "~/.lmstudio/models".to_string(),
+                "~/.cache/lm-studio/models".to_string(),
+            ],
             server_running: false,
             server_port: 1234,
             llama_server_path: None,
@@ -93,6 +96,15 @@ fn expand_home(value: &str, home: &Path) -> PathBuf {
         Some(rest) => home.join(rest),
         None => PathBuf::from(value),
     }
+}
+
+/// Expand a user-configured path (`~`, `~/...`) without failing when HOME is
+/// unavailable; an empty home simply leaves relative paths relative.
+pub(crate) fn expand_user_path(value: &str) -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    expand_home(value, &home)
 }
 
 fn app_dir(home: &Path, name: &str) -> PathBuf {
