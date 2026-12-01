@@ -1645,7 +1645,7 @@ fn server_docs_html(settings: &AppSettings) -> String {
     <ul>
       <li><code>GET /v1/models</code> — list models known to SimpleStudio.</li>
       <li><code>POST /v1/chat/completions</code> — chat completions; OpenAI-style request JSON.</li>
-      <li><code>POST /api/models/load</code> — load a model; JSON <code>{{"name":"model"}}</code> or <code>{{"model":"model"}}</code>.</li>
+      <li><code>POST /api/models/load</code> — load a model; JSON <code>name</code> (inventory name) or <code>path</code> (model directory / GGUF weights path); at least one is required. Example: <code>{{"name":"model"}}</code>.</li>
       <li><code>POST /api/models/unload</code> — unload the current model.</li>
     </ul>
     <pre><code>curl http://127.0.0.1:{api_port}/v1/chat/completions   -H "Content-Type: application/json"   -d '{{"model":"local-model","messages":[{{"role":"user","content":"Hello"}}],"max_tokens":256}}'</code></pre>
@@ -1676,7 +1676,7 @@ fn server_docs_html(settings: &AppSettings) -> String {
 
   <section class="panel docs-panel" aria-labelledby="notes">
     <h2 id="notes">What this is not</h2>
-    <p>This is not a full LM Studio clone. There is no separate remote server mode, no idle eviction, no streaming event API, no embeddings API, and no other compatibility family on this page. Keep the listener bound to localhost.</p>
+    <p>This is not a full LM Studio clone. There is no separate remote server mode, no idle eviction, no embeddings API, and no other compatibility family on this page. Keep the listener bound to localhost.</p>
   </section>
 </main>
 </body>
@@ -1926,6 +1926,9 @@ mod tests {
         assert!(page.contains("GET /api/status"));
         assert!(page.contains("GET /api/logs"));
         assert!(page.contains("POST /api/models/load"));
+        assert!(page.contains("<code>name</code>"));
+        assert!(page.contains("<code>path</code>"));
+        assert!(!page.contains("<code>name</code> or <code>model</code>"));
         assert!(page.contains("POST /api/models/unload"));
         assert!(page.contains("http://127.0.0.1:1234/v1"));
         assert!(!page.contains("<script"));
