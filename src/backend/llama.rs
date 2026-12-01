@@ -19,6 +19,20 @@ use crate::settings::AppSettings;
 use super::set_llama;
 
 /// How long `wait_until_ready` waits for `/health` to answer 200.
+/// Carry the last lines of llama-server output into a load failure so the UI
+/// can show a searchable message instead of a generic timeout.
+fn recent_llama_output() -> String {
+    let lines = crate::logs::tail_source("llama", 8)
+        .into_iter()
+        .map(|line| line.line)
+        .collect::<Vec<_>>();
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\nRecent llama-server output:\n{}", lines.join("\n"))
+    }
+}
+
 pub const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -124,8 +138,9 @@ impl LlamaCppAdapter {
             // make a dead spawn look successful.
             if !self.is_alive() {
                 bail!(
-                    "llama-server exited before becoming ready (is port {} already in use?)",
-                    self.port
+                    "llama-server exited before becoming ready (is port {} already in use?){}",
+                    self.port,
+                    recent_llama_output()
                 );
             }
             match self.client.get(&url).send().await {
@@ -142,8 +157,9 @@ impl LlamaCppAdapter {
 
         let last = failures.pop().unwrap_or_else(|| "no response".to_string());
         Err(anyhow!(
-            "llama-server at {url} not ready within {}s ({last})",
-            timeout.as_secs()
+            "llama-server at {url} not ready within {}s ({last}){}",
+            timeout.as_secs(),
+            recent_llama_output()
         ))
     }
 

@@ -159,6 +159,20 @@ pub fn tail(limit: usize) -> Vec<LogLine> {
     lines.iter().skip(skip).cloned().collect()
 }
 
+/// Newest lines from one source, capped at `limit`, oldest first.
+pub fn tail_source(source: &str, limit: usize) -> Vec<LogLine> {
+    let lines = buffer().lock().unwrap_or_else(|err| err.into_inner());
+    let mut matching = lines
+        .iter()
+        .filter(|line| line.source == source)
+        .rev()
+        .take(limit)
+        .cloned()
+        .collect::<Vec<_>>();
+    matching.reverse();
+    matching
+}
+
 pub fn len() -> usize {
     buffer().lock().unwrap_or_else(|err| err.into_inner()).len()
 }
@@ -189,6 +203,22 @@ mod tests {
 
     fn test_guard() -> std::sync::MutexGuard<'static, ()> {
         TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    #[test]
+    fn tail_source_filters_by_source_and_limit() {
+        let _guard = test_guard();
+        push("filter-test-a", "a-1");
+        push("filter-test-b", "b-1");
+        push("filter-test-a", "a-2");
+        push("filter-test-b", "b-2");
+        push("filter-test-a", "a-3");
+        let only_a = tail_source("filter-test-a", 2);
+        assert_eq!(only_a.len(), 2);
+        assert!(only_a.iter().all(|line| line.source == "filter-test-a"));
+        assert_eq!(only_a[0].line, "a-2");
+        assert_eq!(only_a[1].line, "a-3");
+        assert!(tail_source("filter-test-never", 5).is_empty());
     }
 
     #[test]

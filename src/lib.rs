@@ -10,3 +10,5 @@ pub mod logs;
 pub mod models;
 pub mod settings;
 pub mod single_instance;
+
+pub mod gguf;
